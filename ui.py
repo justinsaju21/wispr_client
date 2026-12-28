@@ -174,6 +174,8 @@ class FlowUI:
         self._last_device_label = "loading…"
         self._active_tab = "settings"
         self._pill_visible = False
+        self._audio_level = 0.0
+        self._pill_level_smooth = 0.0
 
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("dark-blue")
@@ -208,6 +210,10 @@ class FlowUI:
 
     def hide_pill(self) -> None:
         self._queue.put(("pill_hide", None))
+
+    def set_audio_level(self, level: float) -> None:
+        """Update live normalized mic level (0.0 .. 1.0) for the pill waveform."""
+        self._audio_level = max(0.0, min(1.0, level))
 
     def show_window(self) -> None:
         self._queue.put(("win_show", None))
@@ -276,55 +282,111 @@ class FlowUI:
                 self._hero_wave.coords(line_id, x, 13 - h / 2, x, 13 + h / 2)
                 self._hero_wave.itemconfig(line_id, fill="#343442")
 
-        # Floating pill 4-bar waveform
+        # Floating vertical Wispr-style capsule pill (10 horizontal bars + 8-spoke spinner)
         if self._pill_visible:
-            pcolor = self._pill_color
-            speed = 9.0 if pcolor == RED else 5.5
-            for i, line_id in enumerate(self._pill_bars):
-                amp = 3 + 8 * abs(math.sin(t * speed + i * 1.0))
-                x = 4 + i * 5
-                self._pill_canvas.coords(line_id, x, 8 - amp / 2, x, 8 + amp / 2)
-                self._pill_canvas.itemconfig(line_id, fill=pcolor)
+            is_recording = self._pill_color == RED
+            is_transcribing = self._pill_color == BLUE
+            is_loading = self._pill_color == AMBER
 
-        self.root.after(65 if (self._last_state in ("recording", "transcribing") or self._pill_visible) else 250, self._animate_waveforms)
+            # Smooth live mic level with fast attack & gentle decay
+            target_lvl = self._audio_level if is_recording else 0.0
+            alpha = 0.55 if target_lvl > self._pill_level_smooth else 0.22
+            self._pill_level_smooth += alpha * (target_lvl - self._pill_level_smooth)
+            lvl = self._pill_level_smooth
+
+            # Teardrop base profile matching the reference capsule
+            profile = [0.42, 0.62, 0.84, 1.00, 0.88, 0.72, 0.56, 0.44, 0.34, 0.24]
+            cx = self._pill_w / 2.0
+            max_half_w = 11.0
+            for i, line_id in enumerate(self._pill_bars):
+                y = 22 + i * 6.5
+                if is_recording:
+                    wave = 0.65 + 0.35 * math.sin(t * 10.0 - i * 0.75)
+                    energy = 0.28 + 0.72 * min(1.0, lvl * 2.8)
+                    half_w = max(2.2, max_half_w * profile[i] * wave * energy)
+                    shade = int(125 + 125 * min(1.0, energy * profile[i]))
+                    color = f"#{shade:02x}{shade:02x}{min(255, shade + 6):02x}"
+                else:
+                    half_w = max(2.2, max_half_w * profile[i] * 0.55)
+                    color = "#3A3A42"
+                self._pill_canvas.coords(line_id, cx - half_w, y, cx + half_w, y)
+                self._pill_canvas.itemconfig(line_id, fill=color)
+
+            # Bottom 8-spoke radial spinner
+            spin_cx, spin_cy = cx, 99.0
+            r_in, r_out = 3.2, 7.6
+            spin_phase = t * 9.0 if (is_transcribing or is_loading) else 0.0
+            for i, spoke_id in enumerate(self._pill_spokes):
+                angle = (i * math.pi / 4.0) + spin_phase
+                x0 = spin_cx + math.cos(angle) * r_in
+                y0 = spin_cy + math.sin(angle) * r_in
+                x1 = spin_cx + math.cos(angle) * r_out
+                y1 = spin_cy + math.sin(angle) * r_out
+                self._pill_canvas.coords(spoke_id, x0, y0, x1, y1)
+                if is_transcribing or is_loading:
+                    brightness = 0.3 + 0.7 * ((i % 8) / 7.0)
+                    base_c = (240, 240, 248) if is_transcribing else (234, 179, 8)
+                    sc = "#{:02x}{:02x}{:02x}".format(
+                        int(base_c[0] * brightness),
+                        int(base_c[1] * brightness),
+                        int(base_c[2] * brightness),
+                    )
+                    self._pill_canvas.itemconfig(spoke_id, fill=sc)
+                else:
+                    self._pill_canvas.itemconfig(spoke_id, fill="#222228")
+
+        self.root.after(45 if (self._last_state in ("recording", "transcribing") or self._pill_visible) else 250, self._animate_waveforms)
 
     # ------------------------------------------------------------------
-    # Floating non-focus-stealing status pill
+    # Floating non-focus-stealing vertical capsule pill (Wispr Flow style)
     # ------------------------------------------------------------------
     def _build_pill(self) -> None:
         self._pill_color = RED
+        self._pill_w = 40
+        self._pill_h = 118
+        chroma = "#010101"
+
         pill = tk.Toplevel(self.root)
         self._pill = pill
         pill.overrideredirect(True)
         pill.attributes("-topmost", True)
-        pill.attributes("-alpha", 0.96)
-        pill.configure(bg=SURFACE)
+        pill.attributes("-transparentcolor", chroma)
+        pill.configure(bg=chroma)
 
-        frame = tk.Frame(
+        c = tk.Canvas(
             pill,
-            bg=SURFACE,
-            padx=14,
-            pady=8,
-            highlightthickness=1,
-            highlightbackground="#323240",
+            width=self._pill_w,
+            height=self._pill_h,
+            bg=chroma,
+            highlightthickness=0,
+            bd=0,
         )
-        frame.pack()
+        c.pack()
+        self._pill_canvas = c
 
-        self._pill_canvas = tk.Canvas(frame, width=23, height=16, bg=SURFACE, highlightthickness=0)
-        self._pill_canvas.pack(side=tk.LEFT, padx=(0, 8))
+        # True rounded black capsule body (top circle + body rect + bottom circle)
+        w, h = self._pill_w, self._pill_h
+        r = w / 2.0
+        cap_fill = "#070709"
+        cap_border = "#23232C"
+        c.create_oval(1, 1, w - 1, w - 1, fill=cap_fill, outline=cap_border, width=1)
+        c.create_oval(1, h - w + 1, w - 1, h - 1, fill=cap_fill, outline=cap_border, width=1)
+        c.create_rectangle(1, r, w - 1, h - r, fill=cap_fill, outline=cap_border, width=1)
+        # Clean inner fill to hide horizontal seam between circles and rectangle
+        c.create_rectangle(2, r - 1, w - 2, h - r + 1, fill=cap_fill, outline="")
+
+        # 10 stacked horizontal waveform bars
+        cx = w / 2.0
         self._pill_bars = [
-            self._pill_canvas.create_line(4 + i * 5, 6, 4 + i * 5, 10, fill=RED, width=2.4, capstyle="round")
-            for i in range(4)
+            c.create_line(cx - 5, 22 + i * 6.5, cx + 5, 22 + i * 6.5, fill="#9CA3AF", width=2.4, capstyle="round")
+            for i in range(10)
         ]
 
-        self._pill_label = tk.Label(
-            frame,
-            text="Listening…",
-            fg=TEXT,
-            bg=SURFACE,
-            font=(FONT_FAMILY, 10, "bold"),
-        )
-        self._pill_label.pack(side=tk.LEFT)
+        # 8-spoke radial spinner at the bottom of the capsule
+        self._pill_spokes = [
+            c.create_line(cx, 99, cx, 99, fill="#26262E", width=2.0, capstyle="round")
+            for _ in range(8)
+        ]
 
         _apply_no_activate(pill)
         self._position_pill()
@@ -333,7 +395,6 @@ class FlowUI:
     def _pill_show_ui(self, text: str, color: str) -> None:
         self._pill_color = color
         self._pill_visible = True
-        self._pill_label.config(text=text)
         self._pill.update_idletasks()
         self._position_pill()
         self._pill.deiconify()

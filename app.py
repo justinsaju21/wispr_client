@@ -438,7 +438,10 @@ class WhisperFlowApp:
     def _audio_callback(self, indata: np.ndarray, frames: int, time_info, status) -> None:
         with self._audio_lock:
             if self._recording:
-                self._audio_chunks.append(indata[:, 0].copy())
+                chunk = indata[:, 0].copy()
+                self._audio_chunks.append(chunk)
+                rms = float(np.sqrt(np.mean(np.square(chunk))))
+                self.ui.set_audio_level(min(1.0, rms * 14.0))
 
     def _start_recording(self) -> None:
         if self._recording or self._busy or self.model is None:
