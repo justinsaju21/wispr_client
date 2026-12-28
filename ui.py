@@ -1,4 +1,4 @@
-"""Minimal dark-mode UI for Echo Client."""
+"""Minimal, crisp white-theme UI for Echo Client (Linear / Apple Settings inspired)."""
 
 from __future__ import annotations
 
@@ -30,46 +30,51 @@ LOGO_PNG = APP_DIR / "assets" / "logo.png"
 LOGO_ICO = APP_DIR / "assets" / "logo.ico"
 
 # ---------------------------------------------------------------------------
-# Color Palette (Monochrome Obsidian / Neutral Slate / Crisp White)
+# Color Palette (Clean Alabaster / Pure White Cards / Crisp Ink Black)
 # ---------------------------------------------------------------------------
-BG = "#0A0A0C"
-SURFACE = "#121216"
-SURFACE_HOVER = "#18181D"
-CONTROL = "#1B1B21"
-CONTROL_HOVER = "#26262E"
-BORDER = "#24242C"
-DIVIDER = "#1D1D24"
-TEXT = "#F5F5F7"
-TEXT_SOFT = "#C8C8D0"
-MUTED = "#82828E"
-ACCENT = "#F5F5F7"
-ACCENT_HOVER = "#DCDCE2"
-ACCENT_SOFT = "#1E1E24"
-GREEN = "#22C55E"
-GREEN_SOFT = "#102819"
-RED = "#EF4444"
-RED_SOFT = "#2B1416"
-BLUE = "#3B82F6"
-BLUE_SOFT = "#12213B"
-AMBER = "#EAB308"
-AMBER_SOFT = "#2A230D"
+BG = "#F6F6F7"
+SURFACE = "#FFFFFF"
+SURFACE_HOVER = "#F1F1F4"
+CONTROL = "#F0F0F3"
+CONTROL_HOVER = "#E4E4EA"
+BORDER = "#E4E4EA"
+BORDER_STRONG = "#D2D2DA"
+DIVIDER = "#EFEFF3"
+TEXT = "#111114"
+TEXT_SOFT = "#3F3F46"
+MUTED = "#71717A"
+ACCENT = "#111114"
+ACCENT_HOVER = "#27272E"
+ACCENT_SOFT = "#EDEDEF"
+
+GREEN = "#16A34A"
+GREEN_SOFT = "#E7F7ED"
+RED = "#DC2626"
+RED_SOFT = "#FEECEC"
+BLUE = "#2563EB"
+BLUE_SOFT = "#EAF1FE"
+AMBER = "#CA8A04"
+AMBER_SOFT = "#FEF6DA"
 
 FONT_FAMILY = "Segoe UI"
 
 # ---------------------------------------------------------------------------
-# Win32 helpers (dark title bar, non-activating pill, multi-monitor work area)
+# Win32 helpers (light title bar, sharp icons, native layered pill)
 # ---------------------------------------------------------------------------
 GWL_EXSTYLE = -20
 WS_EX_LAYERED = 0x00080000
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_TOPMOST = 0x00000008
 WS_EX_NOACTIVATE = 0x08000000
+WS_POPUP = 0x80000000
 
 DWMWA_USE_IMMUTABLE_DARK_MODE = 20
 DWMWA_CAPTION_COLOR = 35
 HWND_TOPMOST = wintypes.HWND(-1)
 SWP_NOSIZE = 0x0001
 SWP_NOACTIVATE = 0x0010
+SW_SHOWNOACTIVATE = 4
+SW_HIDE = 0
 MONITOR_DEFAULTTONEAREST = 0x00000002
 
 STATUS_META: dict[str, tuple[str, str, str]] = {
@@ -97,88 +102,6 @@ class _MONITORINFO(ctypes.Structure):
         ("rcWork", _RECT),
         ("dwFlags", wintypes.DWORD),
     ]
-
-
-def _set_crisp_window_icon(window: tk.Wm, ico_path: Path) -> None:
-    """Set sharp native Win32 ICON_BIG (256px) and ICON_SMALL (32px) from .ico."""
-    try:
-        window.update_idletasks()
-        hwnd = ctypes.windll.user32.GetParent(window.winfo_id()) or window.winfo_id()
-        IMAGE_ICON = 1
-        LR_LOADFROMFILE = 0x0010
-        WM_SETICON = 0x0080
-        ICON_SMALL = 0
-        ICON_BIG = 1
-
-        u32 = ctypes.windll.user32
-        u32.LoadImageW.argtypes = [
-            wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
-            ctypes.c_int, ctypes.c_int, wintypes.UINT,
-        ]
-        u32.LoadImageW.restype = wintypes.HANDLE
-        u32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-        u32.SendMessageW.restype = ctypes.c_ssize_t
-
-        h_big = u32.LoadImageW(None, str(ico_path), IMAGE_ICON, 256, 256, LR_LOADFROMFILE)
-        h_small = u32.LoadImageW(None, str(ico_path), IMAGE_ICON, 32, 32, LR_LOADFROMFILE)
-        if h_big:
-            u32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, h_big)
-            if hasattr(u32, "SetClassLongPtrW"):
-                u32.SetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
-                u32.SetClassLongPtrW.restype = ctypes.c_size_t
-                u32.SetClassLongPtrW(hwnd, -14, h_big)  # GCLP_HICON
-        if h_small:
-            u32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, h_small)
-            if hasattr(u32, "SetClassLongPtrW"):
-                u32.SetClassLongPtrW(hwnd, -34, h_small)  # GCLP_HICONSM
-    except Exception:
-        pass
-
-
-def _enable_dark_titlebar(window: tk.Wm) -> None:
-    """Apply native Windows 11 dark titlebar matching our #0A0A0D canvas."""
-    try:
-        window.update_idletasks()
-        hwnd = ctypes.windll.user32.GetParent(window.winfo_id()) or window.winfo_id()
-        dark = ctypes.c_int(1)
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(
-            hwnd, DWMWA_USE_IMMUTABLE_DARK_MODE, ctypes.byref(dark), ctypes.sizeof(dark)
-        )
-        # COLORREF is 0x00BBGGRR -> #0A0A0D
-        caption = ctypes.c_int(0x000D0A0A)
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(
-            hwnd, DWMWA_CAPTION_COLOR, ctypes.byref(caption), ctypes.sizeof(caption)
-        )
-    except Exception:
-        pass
-
-
-def _get_active_work_area() -> tuple[int, int, int, int]:
-    """Return (left, top, right, bottom) of the active monitor excluding taskbar."""
-    user32 = ctypes.windll.user32
-    hwnd = user32.GetForegroundWindow()
-    hmon = user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
-    info = _MONITORINFO()
-    info.cbSize = ctypes.sizeof(_MONITORINFO)
-    if user32.GetMonitorInfoW(hmon, ctypes.byref(info)):
-        r = info.rcWork
-        return r.left, r.top, r.right, r.bottom
-    return 0, 0, user32.GetSystemMetrics(0), user32.GetSystemMetrics(1) - 48
-
-
-def _apply_no_activate(widget: tk.Toplevel) -> None:
-    try:
-        widget.update_idletasks()
-        hwnd = ctypes.windll.user32.GetParent(widget.winfo_id())
-        if hwnd:
-            ex_style = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-            ctypes.windll.user32.SetWindowLongW(
-                hwnd,
-                GWL_EXSTYLE,
-                ex_style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED,
-            )
-    except Exception:
-        pass
 
 
 class _BITMAPINFOHEADER(ctypes.Structure):
@@ -218,11 +141,11 @@ AC_SRC_OVER = 0x00
 AC_SRC_ALPHA = 0x01
 ULW_ALPHA = 0x02
 DIB_RGB_COLORS = 0
-SW_SHOWNOACTIVATE = 4
-SW_HIDE = 0
 
 _u32 = ctypes.windll.user32
 _g32 = ctypes.windll.gdi32
+_k32 = ctypes.windll.kernel32
+
 _u32.GetDC.argtypes = [wintypes.HWND]
 _u32.GetDC.restype = wintypes.HDC
 _u32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
@@ -233,7 +156,6 @@ _u32.SetWindowPos.argtypes = [
     wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT
 ]
 _u32.SetWindowPos.restype = wintypes.BOOL
-WS_POPUP = 0x80000000
 _u32.CreateWindowExW.argtypes = [
     wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
     ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
@@ -242,9 +164,6 @@ _u32.CreateWindowExW.argtypes = [
 _u32.CreateWindowExW.restype = wintypes.HWND
 _u32.DestroyWindow.argtypes = [wintypes.HWND]
 _u32.DestroyWindow.restype = wintypes.BOOL
-_k32 = ctypes.windll.kernel32
-_k32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
-_k32.GetModuleHandleW.restype = wintypes.HMODULE
 _u32.UpdateLayeredWindow.argtypes = [
     wintypes.HWND, wintypes.HDC, ctypes.POINTER(_POINT), ctypes.POINTER(_SIZE),
     wintypes.HDC, ctypes.POINTER(_POINT), wintypes.COLORREF, ctypes.POINTER(_BLENDFUNCTION), wintypes.DWORD
@@ -263,6 +182,73 @@ _g32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
 _g32.SelectObject.restype = wintypes.HGDIOBJ
 _g32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
 _g32.DeleteObject.restype = wintypes.BOOL
+_k32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+_k32.GetModuleHandleW.restype = wintypes.HMODULE
+
+
+def _set_crisp_window_icon(window: tk.Wm, ico_path: Path) -> None:
+    """Set sharp native Win32 ICON_BIG (256px) and ICON_SMALL (32px) from .ico."""
+    try:
+        window.update_idletasks()
+        hwnd = _u32.GetParent(window.winfo_id()) or window.winfo_id()
+        IMAGE_ICON = 1
+        LR_LOADFROMFILE = 0x0010
+        WM_SETICON = 0x0080
+        ICON_SMALL = 0
+        ICON_BIG = 1
+
+        _u32.LoadImageW.argtypes = [
+            wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
+            ctypes.c_int, ctypes.c_int, wintypes.UINT,
+        ]
+        _u32.LoadImageW.restype = wintypes.HANDLE
+        _u32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        _u32.SendMessageW.restype = ctypes.c_ssize_t
+
+        h_big = _u32.LoadImageW(None, str(ico_path), IMAGE_ICON, 256, 256, LR_LOADFROMFILE)
+        h_small = _u32.LoadImageW(None, str(ico_path), IMAGE_ICON, 32, 32, LR_LOADFROMFILE)
+        if h_big:
+            _u32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, h_big)
+            if hasattr(_u32, "SetClassLongPtrW"):
+                _u32.SetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+                _u32.SetClassLongPtrW.restype = ctypes.c_size_t
+                _u32.SetClassLongPtrW(hwnd, -14, h_big)  # GCLP_HICON
+        if h_small:
+            _u32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, h_small)
+            if hasattr(_u32, "SetClassLongPtrW"):
+                _u32.SetClassLongPtrW(hwnd, -34, h_small)  # GCLP_HICONSM
+    except Exception:
+        pass
+
+
+def _enable_light_titlebar(window: tk.Wm) -> None:
+    """Apply native Windows 11 light titlebar matching our #F6F6F7 canvas."""
+    try:
+        window.update_idletasks()
+        hwnd = _u32.GetParent(window.winfo_id()) or window.winfo_id()
+        dark = ctypes.c_int(0)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            hwnd, DWMWA_USE_IMMUTABLE_DARK_MODE, ctypes.byref(dark), ctypes.sizeof(dark)
+        )
+        # COLORREF is 0x00BBGGRR -> #F6F6F7
+        caption = ctypes.c_int(0x00F7F6F6)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            hwnd, DWMWA_CAPTION_COLOR, ctypes.byref(caption), ctypes.sizeof(caption)
+        )
+    except Exception:
+        pass
+
+
+def _get_active_work_area() -> tuple[int, int, int, int]:
+    """Return (left, top, right, bottom) of the active monitor excluding taskbar."""
+    hwnd = _u32.GetForegroundWindow()
+    hmon = _u32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+    info = _MONITORINFO()
+    info.cbSize = ctypes.sizeof(_MONITORINFO)
+    if _u32.GetMonitorInfoW(hmon, ctypes.byref(info)):
+        r = info.rcWork
+        return r.left, r.top, r.right, r.bottom
+    return 0, 0, _u32.GetSystemMetrics(0), _u32.GetSystemMetrics(1) - 48
 
 
 def _update_layered_pil(hwnd: int, img: Image.Image, x: int, y: int) -> bool:
@@ -271,7 +257,6 @@ def _update_layered_pil(hwnd: int, img: Image.Image, x: int, y: int) -> bool:
         img = img.convert("RGBA")
     w, h = img.size
 
-    # Convert RGBA -> premultiplied BGRA (required by UpdateLayeredWindow)
     raw = bytearray(img.tobytes("raw", "BGRA"))
     for i in range(0, len(raw), 4):
         a = raw[i + 3]
@@ -286,7 +271,7 @@ def _update_layered_pil(hwnd: int, img: Image.Image, x: int, y: int) -> bool:
     bmi = _BITMAPINFOHEADER()
     bmi.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
     bmi.biWidth = w
-    bmi.biHeight = -h  # top-down DIB
+    bmi.biHeight = -h
     bmi.biPlanes = 1
     bmi.biBitCount = 32
     bmi.biCompression = 0
@@ -328,23 +313,21 @@ def _update_layered_pil(hwnd: int, img: Image.Image, x: int, y: int) -> bool:
 
 
 def _draw_logo_mark(canvas: tk.Canvas) -> None:
-    """Minimal 5-bar rounded soundwave brand icon inside a violet badge."""
+    """Fallback monochrome logo mark if assets/logo.png is missing."""
     w, h = 34, 34
     cx, cy = w / 2, h / 2
     bars = [(-9, 5), (-4.5, 11), (0, 16), (4.5, 10), (9, 5)]
-    canvas.create_oval(0, 0, w, h, fill=ACCENT, outline="")
+    canvas.create_oval(0, 0, w, h, fill=SURFACE, outline=BORDER_STRONG, width=1)
     for dx, bh in bars:
         x = cx + dx
-        y0 = cy - bh / 2
-        y1 = cy + bh / 2
-        canvas.create_line(x, y0, x, y1, fill="#FFFFFF", width=2.4, capstyle="round")
+        canvas.create_line(x, cy - bh / 2, x, cy + bh / 2, fill=TEXT, width=2.4, capstyle="round")
 
 
 # ---------------------------------------------------------------------------
 # Main UI class
 # ---------------------------------------------------------------------------
 class FlowUI:
-    """Single Tk/CTk event loop hosting both the polished Settings window and floating pill."""
+    """Single Tk/CTk event loop hosting the crisp white Settings UI and floating pill."""
 
     def __init__(
         self,
@@ -377,15 +360,16 @@ class FlowUI:
         self._audio_level = 0.0
         self._pill_level_smooth = 0.0
 
-        ctk.set_appearance_mode("dark")
-        ctk.set_default_color_theme("dark-blue")
+        ctk.set_appearance_mode("light")
+        ctk.set_default_color_theme("blue")
 
         self.root = ctk.CTk()
         self.root.title("Echo Client")
-        self.root.geometry("486x706")
-        self.root.minsize(452, 620)
+        self.root.geometry("492x718")
+        self.root.minsize(460, 620)
         self.root.configure(fg_color=BG)
         self.root.protocol("WM_DELETE_WINDOW", self.hide_window)
+
         if LOGO_PNG.exists():
             try:
                 base_logo = Image.open(LOGO_PNG).convert("RGBA")
@@ -400,7 +384,8 @@ class FlowUI:
             _set_crisp_window_icon(self.root, LOGO_ICO)
             self.root.after(350, lambda: _set_crisp_window_icon(self.root, LOGO_ICO))
             self.root.after(900, lambda: _set_crisp_window_icon(self.root, LOGO_ICO))
-        _enable_dark_titlebar(self.root)
+
+        _enable_light_titlebar(self.root)
 
         self._build_pill()
         self._build_main_window()
@@ -426,7 +411,6 @@ class FlowUI:
         self._queue.put(("pill_hide", None))
 
     def set_audio_level(self, level: float) -> None:
-        """Update live normalized mic level (0.0 .. 1.0) for the pill waveform."""
         self._audio_level = max(0.0, min(1.0, level))
 
     def show_window(self) -> None:
@@ -448,7 +432,7 @@ class FlowUI:
         self.root.mainloop()
 
     # ------------------------------------------------------------------
-    # Queue & lightweight animation loop
+    # Queue & animation loop
     # ------------------------------------------------------------------
     def _poll_queue(self) -> None:
         try:
@@ -467,7 +451,7 @@ class FlowUI:
                     self.root.deiconify()
                     self.root.lift()
                     self.root.focus_force()
-                    _enable_dark_titlebar(self.root)
+                    _enable_light_titlebar(self.root)
                     if LOGO_ICO.exists():
                         _set_crisp_window_icon(self.root, LOGO_ICO)
                 elif cmd == "history":
@@ -500,50 +484,38 @@ class FlowUI:
                 self._hero_wave.coords(line_id, x, 13 - amp / 2, x, 13 + amp / 2)
                 self._hero_wave.itemconfig(line_id, fill=active_color)
         else:
-            heights = [4, 7, 10, 7, 4]
+            heights = [4, 7, 11, 7, 4]
             for i, line_id in enumerate(self._hero_bars):
                 x = 6 + i * 6
                 h = heights[i]
                 self._hero_wave.coords(line_id, x, 13 - h / 2, x, 13 + h / 2)
-                self._hero_wave.itemconfig(line_id, fill="#343442")
+                self._hero_wave.itemconfig(line_id, fill="#D4D4DC")
 
-        # Floating horizontal Wispr-style capsule pill (4x supersampled anti-aliased RGBA)
+        # Floating dark capsule pill (pops crisply on both light & dark apps)
         if self._pill_visible:
-            is_recording = self._pill_color == RED
-            is_transcribing = self._pill_color == BLUE
-            is_loading = self._pill_color == AMBER
+            is_recording = self._pill_color in (RED, "#EF4444", "#DC2626")
+            is_transcribing = self._pill_color in (BLUE, "#3B82F6", "#2563EB")
+            is_loading = self._pill_color in (AMBER, "#EAB308", "#CA8A04")
 
             target_lvl = self._audio_level if is_recording else 0.0
             alpha = 0.55 if target_lvl > self._pill_level_smooth else 0.22
             self._pill_level_smooth += alpha * (target_lvl - self._pill_level_smooth)
-
             self._render_pill_frame(t, is_recording, is_transcribing, is_loading, self._pill_level_smooth)
 
         self.root.after(40 if (self._last_state in ("recording", "transcribing") or self._pill_visible) else 250, self._animate_waveforms)
 
     # ------------------------------------------------------------------
-    # Crisp 4x-supersampled horizontal capsule pill (per-pixel alpha)
+    # Crisp 3x-supersampled horizontal capsule pill (native Win32 HWND)
     # ------------------------------------------------------------------
     def _build_pill(self) -> None:
         self._pill_color = RED
         self._pill_w = 152
         self._pill_h = 48
-        self._pill_scale = 3  # 3x supersampling + LANCZOS = ultra-crisp edges
+        self._pill_scale = 3
         hmod = _k32.GetModuleHandleW(None)
         ex_style = WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST
         self._pill_hwnd = _u32.CreateWindowExW(
-            ex_style,
-            "STATIC",
-            "",
-            WS_POPUP,
-            0,
-            0,
-            self._pill_w,
-            self._pill_h,
-            None,
-            None,
-            hmod,
-            None,
+            ex_style, "STATIC", "", WS_POPUP, 0, 0, self._pill_w, self._pill_h, None, None, hmod, None
         )
         _u32.ShowWindow(self._pill_hwnd, SW_HIDE)
 
@@ -567,16 +539,14 @@ class FlowUI:
         draw = ImageDraw.Draw(img)
 
         pad = 2 * s
-        # Subtle outer rim + deep obsidian capsule fill
         draw.rounded_rectangle(
             [pad, pad, w - pad, h - pad],
             radius=(h - 2 * pad) // 2,
-            fill=(10, 10, 14, 246),
+            fill=(12, 12, 15, 248),
             outline=(255, 255, 255, 42),
             width=max(1, s),
         )
 
-        # 10 crisp vertical waveform bars (teardrop profile)
         profile = [0.40, 0.62, 0.85, 1.00, 0.90, 0.74, 0.58, 0.45, 0.34, 0.25]
         cy = h / 2.0
         bar_w = max(2, int(2.6 * s))
@@ -590,18 +560,17 @@ class FlowUI:
                 wave = 0.62 + 0.38 * math.sin(t * 10.5 - i * 0.72)
                 energy = 0.34 + 0.66 * min(1.0, lvl * 3.0)
                 half_h = max(2.2 * s, max_half_h * profile[i] * wave * energy)
-                v = int(170 + 85 * min(1.0, energy * (0.4 + 0.6 * profile[i])))
-                color = (v, v, min(255, v + 5), 255)
+                v = int(175 + 80 * min(1.0, energy * (0.4 + 0.6 * profile[i])))
+                color = (v, v, min(255, v + 4), 255)
             else:
                 half_h = max(2.2 * s, max_half_h * profile[i] * 0.52)
-                color = (92, 92, 104, 210)
+                color = (96, 96, 108, 215)
             draw.rounded_rectangle(
                 [cx - bar_w / 2, cy - half_h, cx + bar_w / 2, cy + half_h],
                 radius=bar_w / 2,
                 fill=color,
             )
 
-        # Crisp 8-spoke radial spinner on the right
         spin_cx = (self._pill_w - 24) * s
         spin_cy = cy
         r_in = 3.8 * s
@@ -618,14 +587,10 @@ class FlowUI:
             if spin_phase >= 0:
                 dist = (i - spin_phase) % 8
                 alpha_val = int(75 + 180 * ((7 - dist) / 7.0))
-                if is_loading:
-                    sc = (234, 179, 8, alpha_val)
-                else:
-                    sc = (244, 244, 250, alpha_val)
+                sc = (234, 179, 8, alpha_val) if is_loading else (244, 244, 250, alpha_val)
             else:
-                sc = (78, 78, 90, 140)
+                sc = (82, 82, 92, 145)
             draw.line([x0, y0, x1, y1], fill=sc, width=spoke_w)
-            # Round end caps
             rr = spoke_w / 2.0
             draw.ellipse([x0 - rr, y0 - rr, x0 + rr, y0 + rr], fill=sc)
             draw.ellipse([x1 - rr, y1 - rr, x1 + rr, y1 + rr], fill=sc)
@@ -639,9 +604,9 @@ class FlowUI:
         self._pill_visible = True
         self._render_pill_frame(
             time.monotonic(),
-            color == RED,
-            color == BLUE,
-            color == AMBER,
+            color in (RED, "#EF4444", "#DC2626"),
+            color in (BLUE, "#3B82F6", "#2563EB"),
+            color in (AMBER, "#EAB308", "#CA8A04"),
             self._pill_level_smooth,
         )
         _u32.ShowWindow(self._pill_hwnd, SW_SHOWNOACTIVATE)
@@ -650,21 +615,19 @@ class FlowUI:
 
     def _position_pill(self) -> None:
         px, py = self._pill_coords()
-        _u32.SetWindowPos(
-            self._pill_hwnd, HWND_TOPMOST, px, py, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE
-        )
+        _u32.SetWindowPos(self._pill_hwnd, HWND_TOPMOST, px, py, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE)
 
     # ------------------------------------------------------------------
     # Main Window Layout
     # ------------------------------------------------------------------
     def _center_window(self) -> None:
         self.root.update_idletasks()
-        w, h = 486, 706
+        w, h = 492, 718
         sw = self.root.winfo_screenwidth()
         sh = self.root.winfo_screenheight()
         self.root.geometry(f"{w}x{h}+{(sw - w) // 2}+{(sh - h) // 2}")
 
-    def _section_label(self, parent: ctk.CTkBaseClass, text: str, top_pad: int = 8) -> None:
+    def _section_label(self, parent: ctk.CTkBaseClass, text: str, top_pad: int = 10) -> None:
         ctk.CTkLabel(
             parent,
             text=text.upper(),
@@ -678,7 +641,7 @@ class FlowUI:
             fg_color=SURFACE,
             border_color=border_color,
             border_width=1,
-            corner_radius=14,
+            corner_radius=13,
         )
         frame.pack(fill="x", pady=(0, 6))
         return frame
@@ -698,7 +661,7 @@ class FlowUI:
 
     def _build_main_window(self) -> None:
         shell = ctk.CTkFrame(self.root, fg_color=BG)
-        shell.pack(fill="both", expand=True, padx=18, pady=(16, 14))
+        shell.pack(fill="both", expand=True, padx=20, pady=(16, 14))
 
         # --- Brand Header ---
         header = ctk.CTkFrame(shell, fg_color="transparent")
@@ -723,13 +686,13 @@ class FlowUI:
         title_col.pack(side="left")
         title_row = ctk.CTkFrame(title_col, fg_color="transparent")
         title_row.pack(anchor="w")
-        ctk.CTkLabel(title_row, text="Echo Client", text_color=TEXT, font=(FONT_FAMILY, 18, "bold")).pack(side="left")
+        ctk.CTkLabel(title_row, text="Echo Client", text_color=TEXT, font=(FONT_FAMILY, 19, "bold")).pack(side="left")
         ctk.CTkLabel(
             title_row,
             text="LOCAL",
             text_color=TEXT_SOFT,
-            fg_color=ACCENT_SOFT,
-            corner_radius=6,
+            fg_color=CONTROL_HOVER,
+            corner_radius=5,
             font=(FONT_FAMILY, 9, "bold"),
             padx=6,
             pady=1,
@@ -745,8 +708,8 @@ class FlowUI:
             header,
             text="loading…",
             text_color=TEXT_SOFT,
-            fg_color=CONTROL,
-            corner_radius=9,
+            fg_color=SURFACE,
+            corner_radius=8,
             font=(FONT_FAMILY, 10, "bold"),
             padx=10,
             pady=5,
@@ -754,14 +717,13 @@ class FlowUI:
         self._model_badge.pack(side="right")
 
         # --- Hero Status Card ---
-        self._hero_card = self._card(shell, border_color="#2B2B39")
+        self._hero_card = self._card(shell, border_color=BORDER)
         hero_inner = ctk.CTkFrame(self._hero_card, fg_color="transparent")
         hero_inner.pack(fill="x", padx=15, pady=13)
 
         top_status = ctk.CTkFrame(hero_inner, fg_color="transparent")
         top_status.pack(fill="x")
 
-        # Status dot with subtle halo
         self._status_canvas = tk.Canvas(top_status, width=18, height=18, bg=SURFACE, highlightthickness=0)
         self._status_canvas.pack(side="left", padx=(0, 8))
         self._status_halo = self._status_canvas.create_oval(1, 1, 17, 17, fill=AMBER_SOFT, outline="")
@@ -775,26 +737,24 @@ class FlowUI:
         )
         self._status_title.pack(side="left")
 
-        # Animated mini waveform on the right
         self._hero_wave = tk.Canvas(top_status, width=36, height=26, bg=SURFACE, highlightthickness=0)
         self._hero_wave.pack(side="right")
         self._hero_bars = [
-            self._hero_wave.create_line(6 + i * 6, 10, 6 + i * 6, 16, fill="#343442", width=2.8, capstyle="round")
+            self._hero_wave.create_line(6 + i * 6, 10, 6 + i * 6, 16, fill="#D4D4DC", width=2.8, capstyle="round")
             for i in range(5)
         ]
 
-        # Keycap hotkey hint row
         self._keycap_row = ctk.CTkFrame(hero_inner, fg_color="transparent")
-        self._keycap_row.pack(fill="x", pady=(8, 0))
+        self._keycap_row.pack(fill="x", pady=(9, 0))
         self._render_hotkey_keycaps()
 
-        # --- Custom Segmented Tab Switcher ---
+        # --- Segmented Tab Bar (macOS/Linear style raised white pill) ---
         tab_bar = ctk.CTkFrame(
             shell,
-            fg_color=SURFACE,
-            border_color=BORDER,
+            fg_color="#EAEAEF",
+            border_color="#E1E1E7",
             border_width=1,
-            corner_radius=11,
+            corner_radius=10,
         )
         tab_bar.pack(fill="x", pady=(10, 8))
 
@@ -802,40 +762,44 @@ class FlowUI:
             tab_bar,
             text="Settings",
             height=30,
-            corner_radius=8,
-            fg_color=CONTROL_HOVER,
-            hover_color=CONTROL_HOVER,
+            corner_radius=7,
+            fg_color=SURFACE,
+            hover_color=SURFACE,
+            border_width=1,
+            border_color="#DCDCE3",
             text_color=TEXT,
             font=(FONT_FAMILY, 12, "bold"),
             command=lambda: self._switch_tab("settings"),
         )
-        self._tab_settings_btn.pack(side="left", fill="x", expand=True, padx=(4, 2), pady=4)
+        self._tab_settings_btn.pack(side="left", fill="x", expand=True, padx=(3, 2), pady=3)
 
         self._tab_history_btn = ctk.CTkButton(
             tab_bar,
             text=self._history_tab_label(),
             height=30,
-            corner_radius=8,
+            corner_radius=7,
             fg_color="transparent",
-            hover_color=SURFACE_HOVER,
+            hover_color="#F3F3F6",
+            border_width=0,
             text_color=MUTED,
             font=(FONT_FAMILY, 12, "bold"),
             command=lambda: self._switch_tab("history"),
         )
-        self._tab_history_btn.pack(side="left", fill="x", expand=True, padx=2, pady=4)
+        self._tab_history_btn.pack(side="left", fill="x", expand=True, padx=2, pady=3)
 
         self._tab_insights_btn = ctk.CTkButton(
             tab_bar,
             text="Insights",
             height=30,
-            corner_radius=8,
+            corner_radius=7,
             fg_color="transparent",
-            hover_color=SURFACE_HOVER,
+            hover_color="#F3F3F6",
+            border_width=0,
             text_color=MUTED,
             font=(FONT_FAMILY, 12, "bold"),
             command=lambda: self._switch_tab("insights"),
         )
-        self._tab_insights_btn.pack(side="left", fill="x", expand=True, padx=(2, 4), pady=4)
+        self._tab_insights_btn.pack(side="left", fill="x", expand=True, padx=(2, 3), pady=3)
 
         # --- Content Area ---
         self._content_frame = ctk.CTkFrame(shell, fg_color="transparent")
@@ -851,7 +815,7 @@ class FlowUI:
         self._switch_tab("settings")
 
         # --- Footer ---
-        ctk.CTkFrame(shell, fg_color=DIVIDER, height=1).pack(fill="x", pady=(10, 9))
+        ctk.CTkFrame(shell, fg_color=BORDER, height=1).pack(fill="x", pady=(10, 9))
         footer = ctk.CTkFrame(shell, fg_color="transparent")
         footer.pack(fill="x")
 
@@ -869,11 +833,11 @@ class FlowUI:
         ctk.CTkButton(
             btns,
             text="Hide to Tray",
-            width=94,
+            width=96,
             height=30,
-            fg_color=CONTROL,
-            hover_color=CONTROL_HOVER,
-            border_color=BORDER,
+            fg_color=SURFACE,
+            hover_color=SURFACE_HOVER,
+            border_color=BORDER_STRONG,
             border_width=1,
             text_color=TEXT,
             font=(FONT_FAMILY, 11, "bold"),
@@ -887,10 +851,10 @@ class FlowUI:
             width=58,
             height=30,
             fg_color=RED_SOFT,
-            hover_color="#3B1A1D",
-            border_color="#492024",
+            hover_color="#FCDADA",
+            border_color="#F5C2C2",
             border_width=1,
-            text_color="#FCA5A5",
+            text_color=RED,
             font=(FONT_FAMILY, 11, "bold"),
             corner_radius=8,
             command=self._on_quit,
@@ -908,20 +872,19 @@ class FlowUI:
         self._settings_view.pack_forget()
         self._history_view.pack_forget()
         self._insights_view.pack_forget()
-        self._tab_settings_btn.configure(fg_color="transparent", text_color=MUTED)
-        self._tab_history_btn.configure(fg_color="transparent", text_color=MUTED)
-        self._tab_insights_btn.configure(fg_color="transparent", text_color=MUTED)
+        for btn in (self._tab_settings_btn, self._tab_history_btn, self._tab_insights_btn):
+            btn.configure(fg_color="transparent", border_width=0, text_color=MUTED)
 
         if tab == "settings":
             self._settings_view.pack(fill="both", expand=True)
-            self._tab_settings_btn.configure(fg_color=CONTROL_HOVER, text_color=TEXT)
+            self._tab_settings_btn.configure(fg_color=SURFACE, border_width=1, border_color="#DCDCE3", text_color=TEXT)
         elif tab == "history":
             self._history_view.pack(fill="both", expand=True)
-            self._tab_history_btn.configure(fg_color=CONTROL_HOVER, text_color=TEXT)
+            self._tab_history_btn.configure(fg_color=SURFACE, border_width=1, border_color="#DCDCE3", text_color=TEXT)
         else:
             self._render_insights()
             self._insights_view.pack(fill="both", expand=True)
-            self._tab_insights_btn.configure(fg_color=CONTROL_HOVER, text_color=TEXT)
+            self._tab_insights_btn.configure(fg_color=SURFACE, border_width=1, border_color="#DCDCE3", text_color=TEXT)
 
     def _render_hotkey_keycaps(self) -> None:
         for child in self._keycap_row.winfo_children():
@@ -931,16 +894,22 @@ class FlowUI:
         hk = self._config.get("hotkey", "Alt + Caps Lock")
         parts = [p.strip() for p in hk.split("+")]
         for idx, part in enumerate(parts):
-            ctk.CTkLabel(
+            cap = ctk.CTkFrame(
                 self._keycap_row,
+                fg_color="#FAFAFB",
+                border_color=BORDER_STRONG,
+                border_width=1,
+                corner_radius=6,
+            )
+            cap.pack(side="left")
+            ctk.CTkLabel(
+                cap,
                 text=part,
                 text_color=TEXT,
-                fg_color=CONTROL,
-                corner_radius=6,
                 font=(FONT_FAMILY, 10, "bold"),
-                padx=8,
-                pady=2,
-            ).pack(side="left")
+                padx=7,
+                pady=1,
+            ).pack()
             if idx < len(parts) - 1:
                 ctk.CTkLabel(self._keycap_row, text="+", text_color=MUTED, font=(FONT_FAMILY, 11)).pack(side="left", padx=4)
 
@@ -969,7 +938,7 @@ class FlowUI:
             button_color=CONTROL,
             button_hover_color=CONTROL_HOVER,
             dropdown_fg_color=SURFACE,
-            dropdown_hover_color=CONTROL_HOVER,
+            dropdown_hover_color=CONTROL,
             dropdown_text_color=TEXT,
             text_color=TEXT,
             font=(FONT_FAMILY, 12),
@@ -980,7 +949,6 @@ class FlowUI:
     def _build_settings_view(self) -> None:
         s = self._settings_view
 
-        # --- INPUT & TRIGGER ---
         self._section_label(s, "Input & Trigger", top_pad=4)
         c1 = self._card(s)
 
@@ -1006,7 +974,6 @@ class FlowUI:
         self._lang_var = ctk.StringVar(value=self._config["language"])
         self._build_option_menu(r_lang, LANGUAGE_OPTIONS, self._lang_var, 98).pack(side="right")
 
-        # --- ENGINE ---
         self._section_label(s, "Engine", top_pad=12)
         c2 = self._card(s)
 
@@ -1023,18 +990,19 @@ class FlowUI:
             variable=self._device_var,
             width=120,
             height=29,
-            fg_color=CONTROL,
-            selected_color="#3A3A44",
-            selected_hover_color="#484854",
-            unselected_color=CONTROL,
-            unselected_hover_color=CONTROL_HOVER,
+            fg_color="#EAEAEF",
+            selected_color=ACCENT,
+            selected_hover_color=ACCENT_HOVER,
+            unselected_color="#EAEAEF",
+            unselected_hover_color="#DFDFE6",
             text_color=TEXT,
             font=(FONT_FAMILY, 11, "bold"),
             corner_radius=8,
             command=lambda _: self._emit_change(reload_model=True),
         ).pack(side="right")
+        # Make active segmented label crisp white via inner buttons
+        self._sync_device_btn_colors()
 
-        # --- BEHAVIOR ---
         self._section_label(s, "Behavior", top_pad=12)
         c3 = self._card(s)
 
@@ -1057,7 +1025,6 @@ class FlowUI:
         self._divider(c3)
         self._add_switch(c3, "Start with Windows", "Launch silently in tray on boot", self._startup_var)
 
-        # --- DICTIONARY ---
         self._section_label(s, "Custom Dictionary", top_pad=12)
         c4 = self._card(s)
         inner = ctk.CTkFrame(c4, fg_color="transparent")
@@ -1070,11 +1037,11 @@ class FlowUI:
         ).pack(anchor="w", pady=(0, 7))
         self._words_entry = ctk.CTkEntry(
             inner,
-            placeholder_text="e.g. Justin, Wispr, Kubernetes, RTX 4060",
+            placeholder_text="e.g. Justin, Kubernetes, RTX 4060",
             fg_color=CONTROL,
             border_color=BORDER,
             text_color=TEXT,
-            placeholder_text_color="#5C5C6C",
+            placeholder_text_color="#9A9AA6",
             font=(FONT_FAMILY, 12),
             height=36,
             corner_radius=9,
@@ -1083,6 +1050,19 @@ class FlowUI:
         if self._config.get("custom_words"):
             self._words_entry.insert(0, self._config["custom_words"])
         self._words_entry.bind("<KeyRelease>", self._on_words_typed)
+
+    def _sync_device_btn_colors(self) -> None:
+        # Find segmented button and set contrasting text color on selected item
+        try:
+            for child in self._settings_view.winfo_children():
+                for sub in child.winfo_children():
+                    for w in sub.winfo_children():
+                        if isinstance(w, ctk.CTkSegmentedButton):
+                            sel = self._device_var.get()
+                            for val, btn in w._buttons_dict.items():
+                                btn.configure(text_color="#FFFFFF" if val == sel else TEXT_SOFT)
+        except Exception:
+            pass
 
     def _add_switch(self, parent: ctk.CTkFrame, label: str, sub: str, var: ctk.BooleanVar) -> None:
         row = self._row(parent, label, sub, pady=9)
@@ -1093,23 +1073,21 @@ class FlowUI:
             width=44,
             switch_width=40,
             switch_height=22,
-            progress_color="#D4D4DC",
-            fg_color="#27272F",
+            progress_color=ACCENT,
+            fg_color="#D4D4DC",
             button_color="#FFFFFF",
-            button_hover_color="#E8E8EE",
+            button_hover_color="#F4F4F6",
             command=lambda: self._emit_change(reload_model=False),
         ).pack(side="right")
 
+    # ------------------------------------------------------------------
+    # History View
+    # ------------------------------------------------------------------
     def _build_history_view(self) -> None:
         bar = ctk.CTkFrame(self._history_view, fg_color="transparent")
         bar.pack(fill="x", pady=(4, 8))
 
-        self._history_stats = ctk.CTkLabel(
-            bar,
-            text="",
-            text_color=MUTED,
-            font=(FONT_FAMILY, 11),
-        )
+        self._history_stats = ctk.CTkLabel(bar, text="", text_color=MUTED, font=(FONT_FAMILY, 11))
         self._history_stats.pack(side="left", padx=2)
 
         ctk.CTkButton(
@@ -1117,9 +1095,9 @@ class FlowUI:
             text="Clear All",
             width=72,
             height=26,
-            fg_color=CONTROL,
+            fg_color=SURFACE,
             hover_color=RED_SOFT,
-            border_color=BORDER,
+            border_color=BORDER_STRONG,
             border_width=1,
             text_color=TEXT_SOFT,
             font=(FONT_FAMILY, 11),
@@ -1133,8 +1111,11 @@ class FlowUI:
 
     def _copy_with_feedback(self, text: str, btn: ctk.CTkButton) -> None:
         pyperclip.copy(text)
-        btn.configure(text="Copied ✓", fg_color=GREEN_SOFT, text_color=GREEN)
-        self.root.after(1200, lambda: btn.winfo_exists() and btn.configure(text="Copy", fg_color=CONTROL, text_color=TEXT))
+        btn.configure(text="Copied ✓", fg_color=GREEN_SOFT, text_color=GREEN, border_color="#BBF7D0")
+        self.root.after(
+            1200,
+            lambda: btn.winfo_exists() and btn.configure(text="Copy", fg_color=CONTROL, text_color=TEXT, border_color=BORDER),
+        )
 
     def _render_history(self) -> None:
         for child in self._history_scroll.winfo_children():
@@ -1154,13 +1135,13 @@ class FlowUI:
                 text_color=MUTED,
                 font=(FONT_FAMILY, 12),
                 justify="center",
-            ).pack(pady=38)
+            ).pack(pady=40)
             return
 
         for item in self._history:
             card = self._card(self._history_scroll)
             inner = ctk.CTkFrame(card, fg_color="transparent")
-            inner.pack(fill="x", padx=13, pady=11)
+            inner.pack(fill="x", padx=14, pady=11)
 
             top = ctk.CTkFrame(inner, fg_color="transparent")
             top.pack(fill="x")
@@ -1179,10 +1160,12 @@ class FlowUI:
             btn = ctk.CTkButton(
                 top,
                 text="Copy",
-                width=62,
-                height=23,
+                width=64,
+                height=24,
                 fg_color=CONTROL,
-                hover_color="#34343F",
+                hover_color=CONTROL_HOVER,
+                border_color=BORDER,
+                border_width=1,
                 text_color=TEXT,
                 font=(FONT_FAMILY, 10, "bold"),
                 corner_radius=6,
@@ -1196,7 +1179,7 @@ class FlowUI:
                 text_color=TEXT,
                 font=(FONT_FAMILY, 12),
                 justify="left",
-                wraplength=390,
+                wraplength=396,
             ).pack(anchor="w", pady=(7, 0))
 
     # ------------------------------------------------------------------
@@ -1206,13 +1189,7 @@ class FlowUI:
         self._render_insights()
 
     def _kpi_tile(self, parent: ctk.CTkFrame, col: int, row: int, label: str, value: str, sub: str, accent: str = TEXT) -> None:
-        tile = ctk.CTkFrame(
-            parent,
-            fg_color=SURFACE,
-            border_color=BORDER,
-            border_width=1,
-            corner_radius=14,
-        )
+        tile = ctk.CTkFrame(parent, fg_color=SURFACE, border_color=BORDER, border_width=1, corner_radius=13)
         tile.grid(row=row, column=col, sticky="nsew", padx=(0 if col == 0 else 5, 5 if col == 0 else 0), pady=(0, 8))
         inner = ctk.CTkFrame(tile, fg_color="transparent")
         inner.pack(fill="both", expand=True, padx=14, pady=12)
@@ -1236,7 +1213,6 @@ class FlowUI:
         today_words = int(daily.get(today_key, 0))
         streak = compute_streak(daily)
 
-        # Estimate time saved vs typing at ~40 WPM
         typing_min = total_words / 40.0
         speaking_min = total_sec / 60.0
         saved_min = max(0.0, typing_min - speaking_min)
@@ -1251,41 +1227,23 @@ class FlowUI:
         avg_lat = int(round(total_ms / total_dict)) if total_dict > 0 and total_ms > 0 else 0
         avg_words_per = round(total_words / total_dict, 1) if total_dict > 0 else 0
 
-        # KPI 2x2 Grid
         self._section_label(self._insights_view, "Overview", top_pad=4)
         grid = ctk.CTkFrame(self._insights_view, fg_color="transparent")
         grid.pack(fill="x")
         grid.grid_columnconfigure(0, weight=1, uniform="kpi")
         grid.grid_columnconfigure(1, weight=1, uniform="kpi")
 
-        self._kpi_tile(
-            grid, 0, 0,
-            "Total Words",
-            f"{total_words:,}",
-            f"+{today_words:,} today · {total_chars:,} chars",
-            accent=TEXT,
-        )
-        self._kpi_tile(
-            grid, 1, 0,
-            "Dictations",
-            f"{total_dict:,}",
-            f"Avg {avg_words_per} words each",
-        )
-        self._kpi_tile(
-            grid, 0, 1,
-            "Time Saved",
-            saved_str,
-            "vs typing at 40 WPM",
-            accent=GREEN,
-        )
+        self._kpi_tile(grid, 0, 0, "Total Words", f"{total_words:,}", f"+{today_words:,} today · {total_chars:,} chars", TEXT)
+        self._kpi_tile(grid, 1, 0, "Dictations", f"{total_dict:,}", f"Avg {avg_words_per} words each", TEXT)
+        self._kpi_tile(grid, 0, 1, "Time Saved", saved_str, "vs typing at 40 WPM", GREEN)
         self._kpi_tile(
             grid, 1, 1,
             "Speaking Speed",
             f"{avg_wpm} WPM" if avg_wpm else "—",
             f"Avg latency {avg_lat} ms" if avg_lat else "Local GPU Whisper",
+            TEXT,
         )
 
-        # 7-Day Activity Chart
         self._section_label(self._insights_view, "Last 7 Days", top_pad=10)
         chart_card = self._card(self._insights_view)
         chart_wrap = ctk.CTkFrame(chart_card, fg_color="transparent")
@@ -1295,12 +1253,11 @@ class FlowUI:
         vals = [int(daily.get(d.strftime("%Y-%m-%d"), 0)) for d in days]
         max_val = max(vals) if any(vals) else 1
 
-        cw, ch = 398, 128
+        cw, ch = 404, 130
         cv = tk.Canvas(chart_wrap, width=cw, height=ch, bg=SURFACE, highlightthickness=0)
         cv.pack(fill="x")
 
-        # Subtle baseline
-        base_y = 98
+        base_y = 100
         cv.create_line(10, base_y, cw - 10, base_y, fill=DIVIDER, width=1)
 
         slot = (cw - 20) / 7.0
@@ -1310,16 +1267,14 @@ class FlowUI:
             bar_h = max(4, int((val / max_val) * 70)) if val > 0 else 3
             y0 = base_y - bar_h
             is_today = i == 6
-            fill = "#F5F5F7" if is_today else ("#4B4B57" if val > 0 else "#22222A")
-            # Rounded top bar
+            fill = "#111114" if is_today else ("#9E9EA8" if val > 0 else "#E7E7EC")
             cv.create_rectangle(cx - bar_w / 2, y0 + 4, cx + bar_w / 2, base_y, fill=fill, outline="")
             cv.create_oval(cx - bar_w / 2, y0, cx + bar_w / 2, y0 + 8, fill=fill, outline="")
             if val > 0:
-                cv.create_text(cx, y0 - 9, text=str(val), fill=TEXT_SOFT if is_today else MUTED, font=(FONT_FAMILY, 9, "bold"))
+                cv.create_text(cx, y0 - 9, text=str(val), fill=TEXT if is_today else MUTED, font=(FONT_FAMILY, 9, "bold"))
             day_lbl = "Today" if is_today else d.strftime("%a")
             cv.create_text(cx, base_y + 15, text=day_lbl, fill=TEXT if is_today else MUTED, font=(FONT_FAMILY, 9))
 
-        # Streak & speaking time summary strip
         self._section_label(self._insights_view, "Summary", top_pad=10)
         strip = self._card(self._insights_view)
         mins = int(total_sec // 60)
@@ -1349,11 +1304,11 @@ class FlowUI:
             text="Reset",
             width=66,
             height=26,
-            fg_color=CONTROL,
+            fg_color=SURFACE,
             hover_color=RED_SOFT,
-            border_color=BORDER,
+            border_color=BORDER_STRONG,
             border_width=1,
-            text_color="#FCA5A5",
+            text_color=RED,
             font=(FONT_FAMILY, 11),
             corner_radius=7,
             command=self._on_reset_stats,
@@ -1372,7 +1327,7 @@ class FlowUI:
         self._status_canvas.itemconfig(self._status_halo, fill=soft_color)
         self._status_canvas.itemconfig(self._status_dot, fill=dot_color)
         self._status_title.configure(text=title)
-        self._hero_card.configure(border_color=dot_color if state in ("recording", "transcribing") else "#2B2B39")
+        self._hero_card.configure(border_color=dot_color if state in ("recording", "transcribing") else BORDER)
         self._render_hotkey_keycaps()
 
     def _on_words_typed(self, _event=None) -> None:
@@ -1381,6 +1336,7 @@ class FlowUI:
         self._save_timer = self.root.after(450, lambda: self._emit_change(reload_model=False))
 
     def _emit_change(self, reload_model: bool = False) -> None:
+        self._sync_device_btn_colors()
         new_cfg = {
             "hotkey": self._hotkey_var.get(),
             "hold_delay_ms": int(self._delay_var.get()),
