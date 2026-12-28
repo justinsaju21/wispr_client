@@ -14,7 +14,7 @@ from typing import Any, Callable, Optional
 
 import customtkinter as ctk
 import pyperclip
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageTk
 
 from config import (
     APP_DIR,
@@ -350,6 +350,16 @@ class FlowUI:
         self.root.minsize(452, 620)
         self.root.configure(fg_color=BG)
         self.root.protocol("WM_DELETE_WINDOW", self.hide_window)
+        if LOGO_PNG.exists():
+            try:
+                base_logo = Image.open(LOGO_PNG).convert("RGBA")
+                self._win_icons = [
+                    ImageTk.PhotoImage(base_logo.resize((sz, sz), Image.Resampling.LANCZOS))
+                    for sz in (16, 24, 32, 48, 64, 128, 256)
+                ]
+                self.root.iconphoto(True, *self._win_icons)
+            except Exception:
+                pass
         if LOGO_ICO.exists():
             try:
                 self.root.iconbitmap(str(LOGO_ICO))
