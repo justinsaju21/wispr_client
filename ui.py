@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+from ctypes import wintypes
 import queue
 import tkinter as tk
 from typing import Any, Callable, Optional
@@ -39,6 +40,43 @@ STATUS_COLORS = {
     "transcribing": BLUE,
     "error": RED,
 }
+
+
+class _RECT(ctypes.Structure):
+    _fields_ = [
+        ("left", wintypes.LONG),
+        ("top", wintypes.LONG),
+        ("right", wintypes.LONG),
+        ("bottom", wintypes.LONG),
+    ]
+
+
+class _MONITORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("rcMonitor", _RECT),
+        ("rcWork", _RECT),
+        ("dwFlags", wintypes.DWORD),
+    ]
+
+
+HWND_TOPMOST = wintypes.HWND(-1)
+SWP_NOSIZE = 0x0001
+SWP_NOACTIVATE = 0x0010
+MONITOR_DEFAULTTONEAREST = 0x00000002
+
+
+def _get_active_work_area() -> tuple[int, int, int, int]:
+    """Return (left, top, right, bottom) of the active monitor excluding the taskbar."""
+    user32 = ctypes.windll.user32
+    hwnd = user32.GetForegroundWindow()
+    hmon = user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+    info = _MONITORINFO()
+    info.cbSize = ctypes.sizeof(_MONITORINFO)
+    if user32.GetMonitorInfoW(hmon, ctypes.byref(info)):
+        r = info.rcWork
+        return r.left, r.top, r.right, r.bottom
+    return 0, 0, user32.GetSystemMetrics(0), user32.GetSystemMetrics(1) - 48
 
 
 def _apply_no_activate(widget: tk.Toplevel) -> None:
@@ -199,13 +237,22 @@ class FlowUI:
         self._pill.lift()
 
     def _position_pill(self) -> None:
-        w = self._pill.winfo_reqwidth()
-        h = self._pill.winfo_reqheight()
-        sw = self.root.winfo_screenwidth()
-        sh = self.root.winfo_screenheight()
-        x = (sw - w) // 2
-        y = sh - h - 72
-        self._pill.geometry(f"{w}x{h}+{x}+{y}")
+        self._pill.update_idletasks()
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetParent(self._pill.winfo_id()) or self._pill.winfo_id()
+
+        rect = _RECT()
+        if user32.GetWindowRect(hwnd, ctypes.byref(rect)) and (rect.right - rect.left) > 0:
+            w = rect.right - rect.left
+            h = rect.bottom - rect.top
+        else:
+            w = self._pill.winfo_reqwidth()
+            h = self._pill.winfo_reqheight()
+
+        left, top, right, bottom = _get_active_work_area()
+        x = left + (right - left - w) // 2
+        y = bottom - h - 24
+        user32.SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE)
 
     # ------------------------------------------------------------------
     # Main Settings Window
