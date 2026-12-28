@@ -323,6 +323,76 @@ def _draw_logo_mark(canvas: tk.Canvas) -> None:
         canvas.create_line(x, cy - bh / 2, x, cy + bh / 2, fill=TEXT, width=2.4, capstyle="round")
 
 
+class _CrispToggle(tk.Label):
+    """Anti-aliased iOS/macOS-style toggle switch rendered with 4x supersampled Pillow."""
+
+    _cache: dict[tuple[int, int, int], ImageTk.PhotoImage] = {}
+    W, H = 40, 22
+
+    def __init__(self, parent: tk.Widget, variable: ctk.BooleanVar, command: Callable[[], None], bg: str = SURFACE) -> None:
+        super().__init__(parent, bg=bg, bd=0, highlightthickness=0, cursor="hand2")
+        self._var = variable
+        self._command = command
+        self._pos = 10 if variable.get() else 0  # 0 (off) .. 10 (on)
+        self._anim_id: Optional[str] = None
+        self._update_image()
+        self.bind("<Button-1>", self._toggle)
+
+    @classmethod
+    def _get_frame(cls, step: int) -> ImageTk.PhotoImage:
+        key = (cls.W, cls.H, step)
+        if key in cls._cache:
+            return cls._cache[key]
+
+        s = 4
+        w, h = cls.W * s, cls.H * s
+        t = step / 10.0
+        img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+
+        # Interpolate track color: #D4D4DC (off) -> #111114 (on)
+        tr = int(212 + (17 - 212) * t)
+        tg = int(212 + (17 - 212) * t)
+        tb = int(220 + (20 - 220) * t)
+        d.rounded_rectangle([0, 0, w - 1, h - 1], radius=h // 2, fill=(tr, tg, tb, 255))
+
+        # Thumb geometry with subtle soft drop shadow
+        pad = 2.5 * s
+        diam = h - 2 * pad
+        x0 = pad + (w - 2 * pad - diam) * t
+        y0 = pad
+        d.ellipse([x0, y0 + 1.2 * s, x0 + diam, y0 + diam + 1.2 * s], fill=(0, 0, 0, 42))
+        d.ellipse([x0, y0, x0 + diam, y0 + diam], fill=(255, 255, 255, 255))
+
+        small = img.resize((cls.W, cls.H), Image.Resampling.LANCZOS)
+        photo = ImageTk.PhotoImage(small)
+        cls._cache[key] = photo
+        return photo
+
+    def _update_image(self) -> None:
+        photo = self._get_frame(self._pos)
+        self.configure(image=photo)
+        self._photo = photo
+
+    def _animate(self, target: int) -> None:
+        if self._pos == target:
+            self._anim_id = None
+            return
+        self._pos += 2 if target > self._pos else -2
+        self._pos = max(0, min(10, self._pos))
+        self._update_image()
+        self._anim_id = self.after(14, lambda: self._animate(target))
+
+    def _toggle(self, _event=None) -> None:
+        new_val = not self._var.get()
+        self._var.set(new_val)
+        if self._anim_id:
+            self.after_cancel(self._anim_id)
+        self._animate(10 if new_val else 0)
+        if self._command:
+            self._command()
+
+
 # ---------------------------------------------------------------------------
 # Main UI class
 # ---------------------------------------------------------------------------
@@ -1066,19 +1136,12 @@ class FlowUI:
 
     def _add_switch(self, parent: ctk.CTkFrame, label: str, sub: str, var: ctk.BooleanVar) -> None:
         row = self._row(parent, label, sub, pady=9)
-        ctk.CTkSwitch(
+        _CrispToggle(
             row,
-            text="",
             variable=var,
-            width=44,
-            switch_width=40,
-            switch_height=22,
-            progress_color=ACCENT,
-            fg_color="#D4D4DC",
-            button_color="#FFFFFF",
-            button_hover_color="#F4F4F6",
             command=lambda: self._emit_change(reload_model=False),
-        ).pack(side="right")
+            bg=SURFACE,
+        ).pack(side="right", pady=2)
 
     # ------------------------------------------------------------------
     # History View
