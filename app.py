@@ -213,6 +213,16 @@ def _send_ctrl_v() -> None:
         inp.u.ki = KEYBDINPUT(wVk=vk, wScan=0, dwFlags=flags, time=0, dwExtraInfo=0)
         return inp
 
+    # Ensure Alt / Shift aren't stuck down from a combo hotkey (e.g. Alt + Caps Lock)
+    release_events: list[INPUT] = []
+    for vk in (VK_LMENU, VK_RMENU, VK_MENU, VK_SHIFT):
+        if user32.GetAsyncKeyState(vk) & 0x8000:
+            release_events.append(key_input(vk, KEYEVENTF_KEYUP))
+    if release_events:
+        arr = (INPUT * len(release_events))(*release_events)
+        user32.SendInput(len(release_events), arr, ctypes.sizeof(INPUT))
+        time.sleep(0.03)
+
     events = (INPUT * 4)(
         key_input(VK_CONTROL, 0),
         key_input(VK_V, 0),
