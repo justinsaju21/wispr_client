@@ -15,12 +15,15 @@ RUN_KEY_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_VALUE_NAME = "WhisperFlowLocal"
 
 HOTKEY_MAP: dict[str, int] = {
-    "Caps Lock": 0x14,   # VK_CAPITAL
-    "Right Ctrl": 0xA3,  # VK_RCONTROL
-    "Right Alt": 0xA5,   # VK_RMENU
-    "F8": 0x77,          # VK_F8
-    "F9": 0x78,          # VK_F9
+    "Alt + Caps Lock": 0x14,  # Alt + VK_CAPITAL (plain Caps Lock stays normal)
+    "Caps Lock": 0x14,        # VK_CAPITAL
+    "Right Ctrl": 0xA3,       # VK_RCONTROL
+    "Right Alt": 0xA5,        # VK_RMENU
+    "F8": 0x77,               # VK_F8
+    "F9": 0x78,               # VK_F9
 }
+
+HOLD_DELAY_OPTIONS = ["0", "100", "180", "250", "350", "500"]
 
 MODEL_OPTIONS = [
     "large-v3-turbo",
@@ -48,7 +51,8 @@ LANGUAGE_OPTIONS = [
 ]
 
 DEFAULT_CONFIG: dict[str, Any] = {
-    "hotkey": "Caps Lock",
+    "hotkey": "Alt + Caps Lock",
+    "hold_delay_ms": 180,
     "model": "large-v3-turbo",
     "device": "cuda",
     "language": "en",

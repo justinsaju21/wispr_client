@@ -111,6 +111,8 @@ VK_CAPITAL = 0x14
 VK_CONTROL = 0x11
 VK_SHIFT = 0x10
 VK_MENU = 0x12
+VK_LMENU = 0xA4
+VK_RMENU = 0xA5
 VK_V = 0x56
 
 INPUT_KEYBOARD = 1
@@ -200,6 +202,10 @@ def _is_modifier_held() -> bool:
     return False
 
 
+def _is_alt_held() -> bool:
+    return bool(user32.GetAsyncKeyState(VK_MENU) & 0x8000)
+
+
 def _send_ctrl_v() -> None:
     def key_input(vk: int, flags: int = 0) -> INPUT:
         inp = INPUT()
@@ -282,10 +288,12 @@ class WhisperFlowApp:
         self.device_label = "loading..."
         self.last_transcript = self.history[0]["text"] if self.history else ""
 
-        self._target_vk = HOTKEY_MAP.get(self.config.get("hotkey", "Caps Lock"), VK_CAPITAL)
+        self._target_vk = HOTKEY_MAP.get(self.config.get("hotkey", "Alt + Caps Lock"), VK_CAPITAL)
         self._recording = False
         self._key_held = False
         self._busy = False
+        self._delay_timer: Optional[threading.Timer] = None
+        self._delay_lock = threading.Lock()
         self._cmd_queue: queue.Queue[str] = queue.Queue()
         self._stream: Optional[sd.InputStream] = None
         self._audio_chunks: list[np.ndarray] = []
@@ -447,6 +455,32 @@ class WhisperFlowApp:
         self._busy = True
         threading.Thread(target=self._finalize_and_transcribe, daemon=True).start()
 
+    def _cancel_delay_timer(self) -> None:
+        with self._delay_lock:
+            if self._delay_timer is not None:
+                self._delay_timer.cancel()
+                self._delay_timer = None
+
+    def _schedule_start(self) -> None:
+        self._cancel_delay_timer()
+        delay_sec = max(0.0, int(self.config.get("hold_delay_ms", 180)) / 1000.0)
+        if delay_sec <= 0:
+            if self._key_held and not self._recording and not self._busy and self.model is not None:
+                self._start_recording()
+            return
+
+        def _fire() -> None:
+            with self._delay_lock:
+                self._delay_timer = None
+            if self._key_held and not self._recording and not self._busy and self.model is not None:
+                self._start_recording()
+
+        with self._delay_lock:
+            t = threading.Timer(delay_sec, _fire)
+            t.daemon = True
+            self._delay_timer = t
+            t.start()
+
     def _audio_worker(self) -> None:
         while not self._stop_event.is_set():
             try:
@@ -454,9 +488,9 @@ class WhisperFlowApp:
             except queue.Empty:
                 continue
             if cmd == "start":
-                if self._key_held and not self._recording and not self._busy and self.model is not None:
-                    self._start_recording()
+                self._schedule_start()
             elif cmd == "stop":
+                self._cancel_delay_timer()
                 if self._recording:
                     self._stop_recording_and_transcribe()
 
@@ -535,21 +569,43 @@ class WhisperFlowApp:
     def _hook_proc(self, n_code: int, w_param: int, l_param: int) -> int:
         if n_code >= 0:
             kb = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
-            if kb.vkCode == self._target_vk and not (kb.flags & LLKHF_INJECTED):
-                # Allow Shift/Ctrl/Alt + Caps Lock to toggle normal Caps Lock
-                if self._target_vk == VK_CAPITAL and _is_modifier_held() and not self._key_held:
-                    return user32.CallNextHookEx(self._hook_handle, n_code, w_param, l_param)
+            if not (kb.flags & LLKHF_INJECTED):
+                hotkey_name = self.config.get("hotkey", "Alt + Caps Lock")
+                is_down = w_param in (WM_KEYDOWN, WM_SYSKEYDOWN)
+                is_up = w_param in (WM_KEYUP, WM_SYSKEYUP)
 
-                if w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
-                    if not self._key_held:
-                        self._key_held = True
-                        self._cmd_queue.put_nowait("start")
-                    return 1
-                if w_param in (WM_KEYUP, WM_SYSKEYUP):
-                    if self._key_held:
+                if hotkey_name == "Alt + Caps Lock":
+                    # Stop recording if either Alt or Caps Lock is released
+                    if self._key_held and is_up and kb.vkCode in (VK_CAPITAL, VK_MENU, VK_LMENU, VK_RMENU):
                         self._key_held = False
                         self._cmd_queue.put_nowait("stop")
-                    return 1
+                        return 1 if kb.vkCode == VK_CAPITAL else user32.CallNextHookEx(self._hook_handle, n_code, w_param, l_param)
+                    # Only intercept Caps Lock when Alt is held down (plain Caps Lock stays normal!)
+                    if kb.vkCode == VK_CAPITAL and _is_alt_held():
+                        if is_down:
+                            if not self._key_held:
+                                self._key_held = True
+                                self._cmd_queue.put_nowait("start")
+                            return 1
+                        if is_up:
+                            return 1
+                    return user32.CallNextHookEx(self._hook_handle, n_code, w_param, l_param)
+
+                if kb.vkCode == self._target_vk:
+                    # Allow Shift/Ctrl/Alt + Caps Lock to toggle normal Caps Lock
+                    if self._target_vk == VK_CAPITAL and _is_modifier_held() and not self._key_held:
+                        return user32.CallNextHookEx(self._hook_handle, n_code, w_param, l_param)
+
+                    if is_down:
+                        if not self._key_held:
+                            self._key_held = True
+                            self._cmd_queue.put_nowait("start")
+                        return 1
+                    if is_up:
+                        if self._key_held:
+                            self._key_held = False
+                            self._cmd_queue.put_nowait("stop")
+                        return 1
         return user32.CallNextHookEx(self._hook_handle, n_code, w_param, l_param)
 
     def _run_hook_loop(self) -> None:

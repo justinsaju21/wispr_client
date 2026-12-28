@@ -10,7 +10,7 @@ from typing import Any, Callable, Optional
 import customtkinter as ctk
 import pyperclip
 
-from config import DEVICE_OPTIONS, HOTKEY_MAP, LANGUAGE_OPTIONS, MODEL_OPTIONS
+from config import DEVICE_OPTIONS, HOLD_DELAY_OPTIONS, HOTKEY_MAP, LANGUAGE_OPTIONS, MODEL_OPTIONS
 
 # Palette inspired by Wispr Flow's calm dark UI
 BG = "#0E0E11"
@@ -355,7 +355,24 @@ class FlowUI:
             r_hk,
             values=list(HOTKEY_MAP.keys()),
             variable=self._hotkey_var,
-            width=148,
+            width=155,
+            height=30,
+            fg_color=CARD_ALT,
+            button_color=CARD_ALT,
+            button_hover_color="#2C2C38",
+            dropdown_fg_color=CARD,
+            text_color=TEXT,
+            corner_radius=8,
+            command=lambda _: self._emit_change(reload_model=False),
+        ).pack(side="right")
+
+        r_delay = self._row(c1, "Hold Delay (ms)", "Prevents accidental quick-tap triggers")
+        self._delay_var = ctk.StringVar(value=str(self._config.get("hold_delay_ms", 180)))
+        ctk.CTkOptionMenu(
+            r_delay,
+            values=HOLD_DELAY_OPTIONS,
+            variable=self._delay_var,
+            width=96,
             height=30,
             fg_color=CARD_ALT,
             button_color=CARD_ALT,
@@ -567,7 +584,9 @@ class FlowUI:
     # State helpers
     # ------------------------------------------------------------------
     def _hotkey_hint_text(self) -> str:
-        hk = self._config.get("hotkey", "Caps Lock")
+        hk = self._config.get("hotkey", "Alt + Caps Lock")
+        if hk == "Alt + Caps Lock":
+            return "Hold Alt + Caps Lock to speak  ·  Plain Caps Lock works normally"
         if hk == "Caps Lock":
             return "Hold Caps Lock to speak  ·  Shift + Caps Lock toggles normally"
         return f"Hold {hk} anywhere to speak and paste"
@@ -597,6 +616,7 @@ class FlowUI:
     def _emit_change(self, reload_model: bool = False) -> None:
         new_cfg = {
             "hotkey": self._hotkey_var.get(),
+            "hold_delay_ms": int(self._delay_var.get()),
             "model": self._model_var.get(),
             "device": "cuda" if self._device_var.get() == "GPU" else "cpu",
             "language": self._lang_var.get(),
