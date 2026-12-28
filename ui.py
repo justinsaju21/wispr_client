@@ -6,6 +6,7 @@ import ctypes
 from ctypes import wintypes
 from datetime import datetime, timedelta
 import math
+from pathlib import Path
 import queue
 import time
 import tkinter as tk
@@ -16,6 +17,7 @@ import pyperclip
 from PIL import Image, ImageDraw
 
 from config import (
+    APP_DIR,
     HOLD_DELAY_OPTIONS,
     HOTKEY_MAP,
     LANGUAGE_OPTIONS,
@@ -23,6 +25,9 @@ from config import (
     compute_streak,
     default_stats,
 )
+
+LOGO_PNG = APP_DIR / "assets" / "logo.png"
+LOGO_ICO = APP_DIR / "assets" / "logo.ico"
 
 # ---------------------------------------------------------------------------
 # Color Palette (Obsidian / Slate / Violet accent)
@@ -301,6 +306,11 @@ class FlowUI:
         self.root.minsize(452, 620)
         self.root.configure(fg_color=BG)
         self.root.protocol("WM_DELETE_WINDOW", self.hide_window)
+        if LOGO_ICO.exists():
+            try:
+                self.root.iconbitmap(str(LOGO_ICO))
+            except Exception:
+                pass
         _enable_dark_titlebar(self.root)
 
         self._build_pill()
@@ -605,9 +615,17 @@ class FlowUI:
         left = ctk.CTkFrame(header, fg_color="transparent")
         left.pack(side="left")
 
-        logo = tk.Canvas(left, width=34, height=34, bg=BG, highlightthickness=0)
-        logo.pack(side="left", padx=(0, 11))
-        _draw_logo_mark(logo)
+        if LOGO_PNG.exists():
+            self._header_logo_img = ctk.CTkImage(
+                light_image=Image.open(LOGO_PNG),
+                dark_image=Image.open(LOGO_PNG),
+                size=(38, 38),
+            )
+            ctk.CTkLabel(left, text="", image=self._header_logo_img).pack(side="left", padx=(0, 11))
+        else:
+            logo = tk.Canvas(left, width=34, height=34, bg=BG, highlightthickness=0)
+            logo.pack(side="left", padx=(0, 11))
+            _draw_logo_mark(logo)
 
         title_col = ctk.CTkFrame(left, fg_color="transparent")
         title_col.pack(side="left")

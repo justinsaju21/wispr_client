@@ -60,6 +60,7 @@ from faster_whisper import WhisperModel
 from PIL import Image, ImageDraw
 
 from config import (
+    APP_DIR,
     HOTKEY_MAP,
     default_stats,
     load_config,
@@ -71,6 +72,8 @@ from config import (
     save_stats,
     set_startup_enabled,
 )
+
+LOGO_PNG = APP_DIR / "assets" / "logo.png"
 from manglish import MANGLISH_PROMPT, transliterate_malayalam
 from sounds import play_end, play_start
 from ui import AMBER, BLUE, GREEN, RED, FlowUI
@@ -293,6 +296,16 @@ def _list_microphones() -> tuple[list[str], dict[str, int]]:
 
 def _make_tray_icon(color: str) -> Image.Image:
     size = 64
+    if LOGO_PNG.exists():
+        try:
+            base = Image.open(LOGO_PNG).convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
+            draw = ImageDraw.Draw(base)
+            # Crisp live status dot in bottom-right corner with dark halo
+            draw.ellipse((40, 40, 62, 62), fill="#0A0A0D")
+            draw.ellipse((43, 43, 59, 59), fill=color)
+            return base
+        except Exception:
+            pass
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
     draw.ellipse((4, 4, size - 4, size - 4), fill="#16161C", outline="#2E2E3A", width=3)
@@ -717,6 +730,10 @@ class WhisperFlowApp:
 
 
 if __name__ == "__main__":
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("WhisperFlow.Local")
+    except Exception:
+        pass
     minimized = "--minimized" in sys.argv
     app = WhisperFlowApp(start_minimized=minimized)
     app.run()
