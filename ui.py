@@ -714,6 +714,7 @@ class FlowUI:
         self._manglish_var = ctk.BooleanVar(value=bool(self._config.get("manglish_mode", True)))
         self._restore_var = ctk.BooleanVar(value=bool(self._config["restore_clipboard"]))
         self._pill_var = ctk.BooleanVar(value=bool(self._config["show_pill"]))
+        self._sound_var = ctk.BooleanVar(value=bool(self._config.get("sound_effects", True)))
         self._startup_var = ctk.BooleanVar(value=bool(self._config["start_with_windows"]))
 
         self._add_switch(c3, "Smart punctuation", "Capitalization, commas & periods", self._punct_var)
@@ -723,6 +724,8 @@ class FlowUI:
         self._add_switch(c3, "Restore clipboard", "Preserve copied text after pasting", self._restore_var)
         self._divider(c3)
         self._add_switch(c3, "Floating status pill", "Show compact overlay while speaking", self._pill_var)
+        self._divider(c3)
+        self._add_switch(c3, "Sound effects", "Play soft chimes on start & stop", self._sound_var)
         self._divider(c3)
         self._add_switch(c3, "Start with Windows", "Launch silently in tray on boot", self._startup_var)
 
@@ -901,6 +904,7 @@ class FlowUI:
             "manglish_mode": bool(self._manglish_var.get()),
             "restore_clipboard": bool(self._restore_var.get()),
             "show_pill": bool(self._pill_var.get()),
+            "sound_effects": bool(self._sound_var.get()),
             "start_with_windows": bool(self._startup_var.get()),
             "custom_words": self._words_entry.get().strip(),
         }

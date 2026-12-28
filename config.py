@@ -61,6 +61,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "manglish_mode": True,
     "restore_clipboard": True,
     "show_pill": True,
+    "sound_effects": True,
     "start_with_windows": False,
     "custom_words": "",
 }

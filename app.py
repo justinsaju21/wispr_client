@@ -68,6 +68,7 @@ from config import (
     set_startup_enabled,
 )
 from manglish import MANGLISH_PROMPT, transliterate_malayalam
+from sounds import play_end, play_start
 from ui import AMBER, BLUE, GREEN, RED, FlowUI
 
 # ---------------------------------------------------------------------------
@@ -471,10 +472,14 @@ class WhisperFlowApp:
 
         self._set_state("recording")
         self._pill_show("Listening...", RED)
+        if self.config.get("sound_effects", True):
+            play_start()
 
     def _stop_recording_and_transcribe(self) -> None:
         if not self._recording:
             return
+        if self.config.get("sound_effects", True):
+            play_end()
         self._busy = True
         threading.Thread(target=self._finalize_and_transcribe, daemon=True).start()
 
