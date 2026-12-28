@@ -10,6 +10,7 @@ __pycache__/
 # Personal runtime state
 config.json
 history.json
+stats.json
 .env
 
 # OS / editor noise

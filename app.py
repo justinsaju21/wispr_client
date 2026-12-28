@@ -61,10 +61,14 @@ from PIL import Image, ImageDraw
 
 from config import (
     HOTKEY_MAP,
+    default_stats,
     load_config,
     load_history,
+    load_stats,
+    record_dictation_stat,
     save_config,
     save_history,
+    save_stats,
     set_startup_enabled,
 )
 from manglish import MANGLISH_PROMPT, transliterate_malayalam
@@ -303,6 +307,7 @@ class WhisperFlowApp:
     def __init__(self, start_minimized: bool = False) -> None:
         self.config: dict[str, Any] = load_config()
         self.history: list[dict[str, str]] = load_history()
+        self.stats: dict[str, Any] = load_stats()
         self._mic_options, self._mic_index_map = _list_microphones()
 
         self.model: Optional[WhisperModel] = None
@@ -331,8 +336,10 @@ class WhisperFlowApp:
             config=self.config,
             mic_options=self._mic_options,
             history=self.history,
+            stats=self.stats,
             on_config_change=self._on_config_change,
             on_clear_history=self._on_clear_history,
+            on_reset_stats=self._on_reset_stats,
             on_quit=self.quit,
             start_minimized=start_minimized,
         )
@@ -357,6 +364,11 @@ class WhisperFlowApp:
         self.history = []
         save_history(self.history)
         self.ui.push_history(self.history)
+
+    def _on_reset_stats(self) -> None:
+        self.stats = default_stats()
+        save_stats(self.stats)
+        self.ui.push_stats(self.stats)
 
     def _append_history(self, text: str) -> None:
         entry = {
@@ -584,6 +596,8 @@ class WhisperFlowApp:
 
             self.last_transcript = text
             self._append_history(text)
+            self.stats = record_dictation_stat(self.stats, text, duration, elapsed_ms)
+            self.ui.push_stats(self.stats)
             print(f"[PASTED] ({duration:.1f}s -> {elapsed_ms}ms) {text}")
             _paste_text(text, restore_clipboard=bool(self.config.get("restore_clipboard", True)))
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+from datetime import datetime, timedelta
 import math
 import queue
 import time
@@ -13,7 +14,14 @@ from typing import Any, Callable, Optional
 import customtkinter as ctk
 import pyperclip
 
-from config import HOLD_DELAY_OPTIONS, HOTKEY_MAP, LANGUAGE_OPTIONS, MODEL_OPTIONS
+from config import (
+    HOLD_DELAY_OPTIONS,
+    HOTKEY_MAP,
+    LANGUAGE_OPTIONS,
+    MODEL_OPTIONS,
+    compute_streak,
+    default_stats,
+)
 
 # ---------------------------------------------------------------------------
 # Color Palette (Obsidian / Slate / Violet accent)
@@ -155,16 +163,20 @@ class FlowUI:
         config: dict[str, Any],
         mic_options: list[str],
         history: list[dict[str, str]],
+        stats: dict[str, Any],
         on_config_change: Callable[[dict[str, Any], bool], None],
         on_clear_history: Callable[[], None],
+        on_reset_stats: Callable[[], None],
         on_quit: Callable[[], None],
         start_minimized: bool = False,
     ) -> None:
         self._config = dict(config)
         self._mic_options = mic_options
         self._history = list(history)
+        self._stats = dict(stats)
         self._on_config_change = on_config_change
         self._on_clear_history = on_clear_history
+        self._on_reset_stats = on_reset_stats
         self._on_quit = on_quit
 
         self._queue: queue.Queue[tuple[str, Any]] = queue.Queue()
@@ -224,6 +236,9 @@ class FlowUI:
     def push_history(self, items: list[dict[str, str]]) -> None:
         self._queue.put(("history", list(items)))
 
+    def push_stats(self, stats: dict[str, Any]) -> None:
+        self._queue.put(("stats", dict(stats)))
+
     def shutdown(self) -> None:
         self._queue.put(("quit", None))
 
@@ -255,6 +270,9 @@ class FlowUI:
                     self._history = payload
                     self._update_tab_labels()
                     self._render_history()
+                elif cmd == "stats":
+                    self._stats = payload
+                    self._render_insights()
                 elif cmd == "quit":
                     self.root.destroy()
                     return
@@ -578,7 +596,20 @@ class FlowUI:
             font=(FONT_FAMILY, 12, "bold"),
             command=lambda: self._switch_tab("history"),
         )
-        self._tab_history_btn.pack(side="left", fill="x", expand=True, padx=(2, 4), pady=4)
+        self._tab_history_btn.pack(side="left", fill="x", expand=True, padx=2, pady=4)
+
+        self._tab_insights_btn = ctk.CTkButton(
+            tab_bar,
+            text="Insights",
+            height=30,
+            corner_radius=8,
+            fg_color="transparent",
+            hover_color=SURFACE_HOVER,
+            text_color=MUTED,
+            font=(FONT_FAMILY, 12, "bold"),
+            command=lambda: self._switch_tab("insights"),
+        )
+        self._tab_insights_btn.pack(side="left", fill="x", expand=True, padx=(2, 4), pady=4)
 
         # --- Content Area ---
         self._content_frame = ctk.CTkFrame(shell, fg_color="transparent")
@@ -586,9 +617,11 @@ class FlowUI:
 
         self._settings_view = ctk.CTkScrollableFrame(self._content_frame, fg_color="transparent")
         self._history_view = ctk.CTkFrame(self._content_frame, fg_color="transparent")
+        self._insights_view = ctk.CTkScrollableFrame(self._content_frame, fg_color="transparent")
 
         self._build_settings_view()
         self._build_history_view()
+        self._build_insights_view()
         self._switch_tab("settings")
 
         # --- Footer ---
@@ -646,16 +679,23 @@ class FlowUI:
 
     def _switch_tab(self, tab: str) -> None:
         self._active_tab = tab
+        self._settings_view.pack_forget()
+        self._history_view.pack_forget()
+        self._insights_view.pack_forget()
+        self._tab_settings_btn.configure(fg_color="transparent", text_color=MUTED)
+        self._tab_history_btn.configure(fg_color="transparent", text_color=MUTED)
+        self._tab_insights_btn.configure(fg_color="transparent", text_color=MUTED)
+
         if tab == "settings":
-            self._history_view.pack_forget()
             self._settings_view.pack(fill="both", expand=True)
             self._tab_settings_btn.configure(fg_color=CONTROL_HOVER, text_color=TEXT)
-            self._tab_history_btn.configure(fg_color="transparent", text_color=MUTED)
-        else:
-            self._settings_view.pack_forget()
+        elif tab == "history":
             self._history_view.pack(fill="both", expand=True)
             self._tab_history_btn.configure(fg_color=CONTROL_HOVER, text_color=TEXT)
-            self._tab_settings_btn.configure(fg_color="transparent", text_color=MUTED)
+        else:
+            self._render_insights()
+            self._insights_view.pack(fill="both", expand=True)
+            self._tab_insights_btn.configure(fg_color=CONTROL_HOVER, text_color=TEXT)
 
     def _render_hotkey_keycaps(self) -> None:
         for child in self._keycap_row.winfo_children():
@@ -931,6 +971,166 @@ class FlowUI:
                 justify="left",
                 wraplength=390,
             ).pack(anchor="w", pady=(7, 0))
+
+    # ------------------------------------------------------------------
+    # Insights View
+    # ------------------------------------------------------------------
+    def _build_insights_view(self) -> None:
+        self._render_insights()
+
+    def _kpi_tile(self, parent: ctk.CTkFrame, col: int, row: int, label: str, value: str, sub: str, accent: str = TEXT) -> None:
+        tile = ctk.CTkFrame(
+            parent,
+            fg_color=SURFACE,
+            border_color=BORDER,
+            border_width=1,
+            corner_radius=14,
+        )
+        tile.grid(row=row, column=col, sticky="nsew", padx=(0 if col == 0 else 5, 5 if col == 0 else 0), pady=(0, 8))
+        inner = ctk.CTkFrame(tile, fg_color="transparent")
+        inner.pack(fill="both", expand=True, padx=14, pady=12)
+        ctk.CTkLabel(inner, text=label.upper(), text_color=MUTED, font=(FONT_FAMILY, 10, "bold")).pack(anchor="w")
+        ctk.CTkLabel(inner, text=value, text_color=accent, font=(FONT_FAMILY, 24, "bold")).pack(anchor="w", pady=(2, 0))
+        ctk.CTkLabel(inner, text=sub, text_color=MUTED, font=(FONT_FAMILY, 11)).pack(anchor="w")
+
+    def _render_insights(self) -> None:
+        for child in self._insights_view.winfo_children():
+            child.destroy()
+
+        st = self._stats or default_stats()
+        total_words = int(st.get("total_words", 0))
+        total_chars = int(st.get("total_chars", 0))
+        total_dict = int(st.get("total_dictations", 0))
+        total_sec = float(st.get("total_audio_sec", 0.0))
+        total_ms = int(st.get("total_transcribe_ms", 0))
+        daily: dict[str, int] = st.get("daily_words", {}) if isinstance(st.get("daily_words"), dict) else {}
+
+        today_key = datetime.now().strftime("%Y-%m-%d")
+        today_words = int(daily.get(today_key, 0))
+        streak = compute_streak(daily)
+
+        # Estimate time saved vs typing at ~40 WPM
+        typing_min = total_words / 40.0
+        speaking_min = total_sec / 60.0
+        saved_min = max(0.0, typing_min - speaking_min)
+        if saved_min >= 60:
+            saved_str = f"{saved_min / 60.0:.1f} hr"
+        elif saved_min >= 1:
+            saved_str = f"{saved_min:.1f} min"
+        else:
+            saved_str = f"{int(saved_min * 60)} s"
+
+        avg_wpm = int(round((total_words / total_sec) * 60.0)) if total_sec >= 2.0 else 0
+        avg_lat = int(round(total_ms / total_dict)) if total_dict > 0 and total_ms > 0 else 0
+        avg_words_per = round(total_words / total_dict, 1) if total_dict > 0 else 0
+
+        # KPI 2x2 Grid
+        self._section_label(self._insights_view, "Overview", top_pad=4)
+        grid = ctk.CTkFrame(self._insights_view, fg_color="transparent")
+        grid.pack(fill="x")
+        grid.grid_columnconfigure(0, weight=1, uniform="kpi")
+        grid.grid_columnconfigure(1, weight=1, uniform="kpi")
+
+        self._kpi_tile(
+            grid, 0, 0,
+            "Total Words",
+            f"{total_words:,}",
+            f"+{today_words:,} today · {total_chars:,} chars",
+            accent="#B4A9FB",
+        )
+        self._kpi_tile(
+            grid, 1, 0,
+            "Dictations",
+            f"{total_dict:,}",
+            f"Avg {avg_words_per} words each",
+        )
+        self._kpi_tile(
+            grid, 0, 1,
+            "Time Saved",
+            saved_str,
+            "vs typing at 40 WPM",
+            accent=GREEN,
+        )
+        self._kpi_tile(
+            grid, 1, 1,
+            "Speaking Speed",
+            f"{avg_wpm} WPM" if avg_wpm else "—",
+            f"Avg latency {avg_lat} ms" if avg_lat else "Local GPU Whisper",
+        )
+
+        # 7-Day Activity Chart
+        self._section_label(self._insights_view, "Last 7 Days", top_pad=10)
+        chart_card = self._card(self._insights_view)
+        chart_wrap = ctk.CTkFrame(chart_card, fg_color="transparent")
+        chart_wrap.pack(fill="x", padx=12, pady=12)
+
+        days = [datetime.now().date() - timedelta(days=i) for i in range(6, -1, -1)]
+        vals = [int(daily.get(d.strftime("%Y-%m-%d"), 0)) for d in days]
+        max_val = max(vals) if any(vals) else 1
+
+        cw, ch = 398, 128
+        cv = tk.Canvas(chart_wrap, width=cw, height=ch, bg=SURFACE, highlightthickness=0)
+        cv.pack(fill="x")
+
+        # Subtle baseline
+        base_y = 98
+        cv.create_line(10, base_y, cw - 10, base_y, fill=DIVIDER, width=1)
+
+        slot = (cw - 20) / 7.0
+        for i, (d, val) in enumerate(zip(days, vals)):
+            cx = 10 + slot * i + slot / 2.0
+            bar_w = 24
+            bar_h = max(4, int((val / max_val) * 70)) if val > 0 else 3
+            y0 = base_y - bar_h
+            is_today = i == 6
+            fill = ACCENT if is_today else ("#3F396E" if val > 0 else "#22222C")
+            # Rounded top bar
+            cv.create_rectangle(cx - bar_w / 2, y0 + 4, cx + bar_w / 2, base_y, fill=fill, outline="")
+            cv.create_oval(cx - bar_w / 2, y0, cx + bar_w / 2, y0 + 8, fill=fill, outline="")
+            if val > 0:
+                cv.create_text(cx, y0 - 9, text=str(val), fill=TEXT_SOFT if is_today else MUTED, font=(FONT_FAMILY, 9, "bold"))
+            day_lbl = "Today" if is_today else d.strftime("%a")
+            cv.create_text(cx, base_y + 15, text=day_lbl, fill=TEXT if is_today else MUTED, font=(FONT_FAMILY, 9))
+
+        # Streak & speaking time summary strip
+        self._section_label(self._insights_view, "Summary", top_pad=10)
+        strip = self._card(self._insights_view)
+        mins = int(total_sec // 60)
+        secs = int(total_sec % 60)
+        dur_str = f"{mins}m {secs}s" if mins else f"{secs}s"
+
+        r1 = self._row(strip, "Current Streak", "Consecutive days using Whisper Flow", pady=9)
+        ctk.CTkLabel(
+            r1,
+            text=f"{streak} day{'s' if streak != 1 else ''}",
+            text_color=AMBER if streak > 0 else MUTED,
+            fg_color=AMBER_SOFT if streak > 0 else CONTROL,
+            corner_radius=7,
+            font=(FONT_FAMILY, 11, "bold"),
+            padx=9,
+            pady=3,
+        ).pack(side="right")
+
+        self._divider(strip)
+        r2 = self._row(strip, "Total Audio Spoken", "Recorded across all dictations", pady=9)
+        ctk.CTkLabel(r2, text=dur_str, text_color=TEXT_SOFT, font=(FONT_FAMILY, 12, "bold")).pack(side="right")
+
+        self._divider(strip)
+        r3 = self._row(strip, "Reset Insights", "Clear all word counts & daily history", pady=9)
+        ctk.CTkButton(
+            r3,
+            text="Reset",
+            width=66,
+            height=26,
+            fg_color=CONTROL,
+            hover_color=RED_SOFT,
+            border_color=BORDER,
+            border_width=1,
+            text_color="#FCA5A5",
+            font=(FONT_FAMILY, 11),
+            corner_radius=7,
+            command=self._on_reset_stats,
+        ).pack(side="right")
 
     # ------------------------------------------------------------------
     # State updates & auto-save

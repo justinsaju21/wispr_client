@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import sys
 import winreg
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 APP_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = APP_DIR / "config.json"
 HISTORY_PATH = APP_DIR / "history.json"
+STATS_PATH = APP_DIR / "stats.json"
 RUN_KEY_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_VALUE_NAME = "WhisperFlowLocal"
 
@@ -101,6 +103,90 @@ def load_history(limit: int = 15) -> list[dict[str, str]]:
 
 def save_history(items: list[dict[str, str]], limit: int = 15) -> None:
     HISTORY_PATH.write_text(json.dumps(items[:limit], indent=2), encoding="utf-8")
+
+
+def default_stats() -> dict[str, Any]:
+    return {
+        "total_words": 0,
+        "total_chars": 0,
+        "total_dictations": 0,
+        "total_audio_sec": 0.0,
+        "total_transcribe_ms": 0,
+        "daily_words": {},
+    }
+
+
+def load_stats() -> dict[str, Any]:
+    stats = default_stats()
+    if STATS_PATH.exists():
+        try:
+            data = json.loads(STATS_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                for k, v in stats.items():
+                    if k in data:
+                        stats[k] = data[k]
+                if not isinstance(stats["daily_words"], dict):
+                    stats["daily_words"] = {}
+                return stats
+        except Exception:
+            pass
+
+    # Seed from existing history on first run
+    history = load_history(limit=50)
+    if history:
+        today = datetime.now().strftime("%Y-%m-%d")
+        words = sum(len(item.get("text", "").split()) for item in history)
+        chars = sum(len(item.get("text", "")) for item in history)
+        stats["total_words"] = words
+        stats["total_chars"] = chars
+        stats["total_dictations"] = len(history)
+        stats["daily_words"] = {today: words} if words else {}
+        save_stats(stats)
+    return stats
+
+
+def save_stats(stats: dict[str, Any]) -> None:
+    STATS_PATH.write_text(json.dumps(stats, indent=2), encoding="utf-8")
+
+
+def record_dictation_stat(
+    stats: dict[str, Any],
+    text: str,
+    audio_sec: float,
+    transcribe_ms: int,
+) -> dict[str, Any]:
+    words = len(text.split())
+    today = datetime.now().strftime("%Y-%m-%d")
+    stats["total_words"] = int(stats.get("total_words", 0)) + words
+    stats["total_chars"] = int(stats.get("total_chars", 0)) + len(text)
+    stats["total_dictations"] = int(stats.get("total_dictations", 0)) + 1
+    stats["total_audio_sec"] = round(float(stats.get("total_audio_sec", 0.0)) + max(0.0, audio_sec), 2)
+    stats["total_transcribe_ms"] = int(stats.get("total_transcribe_ms", 0)) + max(0, int(transcribe_ms))
+    daily = stats.setdefault("daily_words", {})
+    daily[today] = int(daily.get(today, 0)) + words
+    save_stats(stats)
+    return stats
+
+
+def compute_streak(daily_words: dict[str, int]) -> int:
+    streak = 0
+    day = datetime.now().date()
+    while True:
+        key = day.strftime("%Y-%m-%d")
+        if int(daily_words.get(key, 0)) > 0:
+            streak += 1
+            day -= timedelta(days=1)
+        elif streak == 0:
+            # Allow yesterday to keep streak alive if user hasn't dictated yet today
+            y_key = (day - timedelta(days=1)).strftime("%Y-%m-%d")
+            if int(daily_words.get(y_key, 0)) > 0:
+                streak += 1
+                day -= timedelta(days=2)
+            else:
+                break
+        else:
+            break
+    return streak
 
 
 def _startup_command() -> str:
