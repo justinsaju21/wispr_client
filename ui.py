@@ -462,6 +462,7 @@ class FlowUI:
         _enable_light_titlebar(self.root)
 
         self._build_pill()
+        self._build_copy_toast()
         self._build_main_window()
 
         if start_minimized:
@@ -489,6 +490,10 @@ class FlowUI:
 
     def set_pill_preview(self, text: str) -> None:
         self._pill_preview = text.strip()
+
+    def show_copy_toast(self, text: str) -> None:
+        """Show a bottom clickable Copy toast when no text box was focused."""
+        self._queue.put(("copy_toast", text))
 
     def show_window(self) -> None:
         self._queue.put(("win_show", None))
@@ -538,6 +543,8 @@ class FlowUI:
                 elif cmd == "stats":
                     self._stats = payload
                     self._render_insights()
+                elif cmd == "copy_toast":
+                    self._show_copy_toast_ui(payload)
                 elif cmd == "quit":
                     if self._pill_hwnd:
                         _u32.DestroyWindow(self._pill_hwnd)
@@ -725,6 +732,107 @@ class FlowUI:
     def _position_pill(self) -> None:
         px, py = self._pill_coords()
         _u32.SetWindowPos(self._pill_hwnd, HWND_TOPMOST, px, py, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE)
+
+    # ------------------------------------------------------------------
+    # Clickable Copy Toast (shown when no text area is focused)
+    # ------------------------------------------------------------------
+    def _build_copy_toast(self) -> None:
+        self._toast_hide_timer: Optional[str] = None
+        self._toast_text = ""
+
+        toast = tk.Toplevel(self.root)
+        self._toast = toast
+        toast.overrideredirect(True)
+        toast.attributes("-topmost", True)
+        toast.configure(bg="#0C0C0F")
+
+        outer = tk.Frame(
+            toast,
+            bg="#0C0C0F",
+            padx=12,
+            pady=8,
+            highlightthickness=1,
+            highlightbackground="#2E2E38",
+        )
+        outer.pack()
+
+        text_col = tk.Frame(outer, bg="#0C0C0F")
+        text_col.pack(side=tk.LEFT, padx=(2, 12))
+
+        tk.Label(
+            text_col,
+            text="No text box selected",
+            fg="#9E9EA8",
+            bg="#0C0C0F",
+            font=(FONT_FAMILY, 9),
+        ).pack(anchor="w")
+
+        self._toast_snippet = tk.Label(
+            text_col,
+            text="",
+            fg="#F5F5F7",
+            bg="#0C0C0F",
+            font=(FONT_FAMILY, 10, "bold"),
+        )
+        self._toast_snippet.pack(anchor="w")
+
+        self._toast_copy_btn = tk.Label(
+            outer,
+            text="Copy",
+            fg="#0C0C0F",
+            bg="#F5F5F7",
+            font=(FONT_FAMILY, 10, "bold"),
+            padx=12,
+            pady=5,
+            cursor="hand2",
+        )
+        self._toast_copy_btn.pack(side=tk.LEFT)
+        self._toast_copy_btn.bind("<Button-1>", self._on_toast_copy)
+        self._toast_copy_btn.bind("<Enter>", lambda _e: self._toast_copy_btn.configure(bg="#DCDCE2"))
+        self._toast_copy_btn.bind("<Leave>", lambda _e: self._toast_copy_btn.configure(bg="#F5F5F7"))
+
+        toast.update_idletasks()
+        hwnd = _u32.GetParent(toast.winfo_id()) or toast.winfo_id()
+        if hwnd:
+            ex = _u32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            _u32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST)
+        toast.withdraw()
+
+    def _show_copy_toast_ui(self, text: str) -> None:
+        self._toast_text = text
+        snippet = text if len(text) <= 42 else text[:41].rstrip() + "…"
+        self._toast_snippet.configure(text=snippet)
+        self._toast_copy_btn.configure(text="Copy", fg="#0C0C0F", bg="#F5F5F7")
+
+        self._toast.update_idletasks()
+        hwnd = _u32.GetParent(self._toast.winfo_id()) or self._toast.winfo_id()
+        rect = _RECT()
+        if _u32.GetWindowRect(hwnd, ctypes.byref(rect)) and (rect.right - rect.left) > 0:
+            w, h = rect.right - rect.left, rect.bottom - rect.top
+        else:
+            w, h = self._toast.winfo_reqwidth(), self._toast.winfo_reqheight()
+
+        left, top, right, bottom = _get_active_work_area()
+        x = left + (right - left - w) // 2
+        y = bottom - h - 24
+        self._toast.deiconify()
+        _u32.SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE)
+
+        if self._toast_hide_timer:
+            self.root.after_cancel(self._toast_hide_timer)
+        self._toast_hide_timer = self.root.after(7000, self._hide_copy_toast_ui)
+
+    def _on_toast_copy(self, _event=None) -> None:
+        if self._toast_text:
+            pyperclip.copy(self._toast_text)
+        self._toast_copy_btn.configure(text="Copied ✓", fg="#FFFFFF", bg=GREEN)
+        if self._toast_hide_timer:
+            self.root.after_cancel(self._toast_hide_timer)
+        self._toast_hide_timer = self.root.after(1000, self._hide_copy_toast_ui)
+
+    def _hide_copy_toast_ui(self) -> None:
+        self._toast_hide_timer = None
+        self._toast.withdraw()
 
     # ------------------------------------------------------------------
     # Main Window Layout

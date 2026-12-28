@@ -104,6 +104,111 @@ _FRIENDLY_APP_NAMES = {
 }
 
 
+_NO_PASTE_CLASSES = {
+    "Progman",
+    "WorkerW",
+    "Shell_TrayWnd",
+    "Shell_SecondaryTrayWnd",
+    "NotifyIconOverflowWindow",
+    "SysListView32",
+    "DirectUIHWND",
+}
+
+
+class _GUITHREADINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("hwndActive", wintypes.HWND),
+        ("hwndFocus", wintypes.HWND),
+        ("hwndCapture", wintypes.HWND),
+        ("hwndMenuOwner", wintypes.HWND),
+        ("hwndMoveSize", wintypes.HWND),
+        ("hwndCaret", wintypes.HWND),
+        ("rcCaret", wintypes.RECT),
+    ]
+
+
+def _window_class(hwnd: int) -> str:
+    buf = ctypes.create_unicode_buffer(256)
+    n = user32.GetClassNameW(hwnd, buf, 256)
+    return buf.value if n > 0 else ""
+
+
+def _has_pasteable_target() -> bool:
+    """Best-effort check whether a text input / editable area is currently focused."""
+    try:
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return False
+
+        fg_cls = _window_class(hwnd)
+        if fg_cls in _NO_PASTE_CLASSES:
+            return False
+
+        tid = user32.GetWindowThreadProcessId(hwnd, None)
+        gui = _GUITHREADINFO()
+        gui.cbSize = ctypes.sizeof(_GUITHREADINFO)
+        if tid and user32.GetGUIThreadInfo(tid, ctypes.byref(gui)):
+            focus_hwnd = gui.hwndFocus or hwnd
+            focus_cls = _window_class(focus_hwnd)
+            if focus_cls in _NO_PASTE_CLASSES:
+                return False
+            # Explicit blinking caret reported by Windows
+            if gui.hwndCaret or (gui.rcCaret.bottom - gui.rcCaret.top) > 0:
+                return True
+            # Classic Win32 edit / rich edit / terminal windows
+            if any(k in focus_cls for k in ("Edit", "RichEdit", "Scintilla", "ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS")):
+                return True
+        else:
+            focus_cls = fg_cls
+
+        # UI Automation check for Chrome / Electron / modern XAML apps
+        try:
+            import comtypes
+            import comtypes.client
+
+            comtypes.CoInitialize()
+            try:
+                uia = comtypes.client.CreateObject(
+                    "{ff48dba4-60ef-4201-aa87-54103eef594e}",
+                    interface=comtypes.client.GetModule("UIAutomationCore.dll").IUIAutomation,
+                )
+                el = uia.GetFocusedElement()
+                if el:
+                    ct = el.CurrentControlType
+                    # Edit=50004, ComboBox=50003, Document=50030
+                    if ct in (50004, 50003):
+                        return True
+                    if ct == 50030:
+                        # Writable document (e.g., contenteditable, Word, Notion) vs read-only web page
+                        try:
+                            vp = el.GetCurrentPattern(10002)  # UIA_ValuePatternId
+                            if vp:
+                                return True
+                        except Exception:
+                            pass
+                        # Check keyboard focusable + enabled editable state via TextPattern / IsEnabled
+                        try:
+                            is_ro = el.GetCurrentPropertyValue(30093)  # UIA_ValueIsReadOnlyPropertyId
+                            if is_ro is False:
+                                return True
+                        except Exception:
+                            pass
+                        return False
+                    # Definitely non-text UI element (Button, Pane, ListItem, Window, Image, etc.)
+                    return False
+            finally:
+                comtypes.CoUninitialize()
+        except Exception:
+            pass
+
+        # Fallback: if foreground is a browser/IDE we couldn't inspect, assume non-desktop is okay
+        return fg_cls not in _NO_PASTE_CLASSES
+    except Exception:
+        return True
+
+
 def _get_active_app_name() -> str:
     """Return a friendly name for the currently focused Windows app."""
     try:
@@ -265,6 +370,10 @@ kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 kernel32.CloseHandle.restype = wintypes.BOOL
 user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+user32.GetGUIThreadInfo.argtypes = [wintypes.DWORD, ctypes.POINTER(_GUITHREADINFO)]
+user32.GetGUIThreadInfo.restype = wintypes.BOOL
+user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.GetClassNameW.restype = ctypes.c_int
 
 
 def _is_modifier_held() -> bool:
@@ -736,11 +845,19 @@ class EchoClientApp:
                 manglish_words=_MANGLISH_SET,
             )
             self.ui.push_stats(self.stats)
-            print(f"[PASTED] ({self._current_app_name} | {duration:.1f}s -> {elapsed_ms}ms) {text}")
-            _paste_text(text, restore_clipboard=bool(self.config.get("restore_clipboard", True)))
 
-            self.ui.set_pill_preview("")
-            self.ui.hide_pill()
+            can_paste = _has_pasteable_target()
+            if can_paste:
+                print(f"[PASTED] ({self._current_app_name} | {duration:.1f}s -> {elapsed_ms}ms) {text}")
+                _paste_text(text, restore_clipboard=bool(self.config.get("restore_clipboard", True)))
+                self.ui.set_pill_preview("")
+                self.ui.hide_pill()
+            else:
+                print(f"[NO_TARGET] ({self._current_app_name} | {duration:.1f}s -> {elapsed_ms}ms) {text}")
+                self.ui.set_pill_preview("")
+                self.ui.hide_pill()
+                self.ui.show_copy_toast(text)
+
             self._set_state("ready")
         except Exception as exc:
             print(f"[ERROR] Transcription failed: {exc}")
