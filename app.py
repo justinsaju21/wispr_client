@@ -74,9 +74,63 @@ from config import (
 )
 
 LOGO_PNG = APP_DIR / "assets" / "logo.png"
-from manglish import MANGLISH_PROMPT, transliterate_malayalam
+from manglish import COMMON_MANGLISH_WORDS, MANGLISH_PROMPT, transliterate_malayalam
+from media import MediaDucker
 from sounds import play_end, play_start
 from ui import AMBER, BLUE, GREEN, RED, FlowUI
+
+_MANGLISH_SET = {w.lower() for w in COMMON_MANGLISH_WORDS}
+
+_FRIENDLY_APP_NAMES = {
+    "chrome.exe": "Chrome",
+    "brave.exe": "Brave",
+    "msedge.exe": "Edge",
+    "firefox.exe": "Firefox",
+    "code.exe": "VS Code",
+    "antigravity ide.exe": "Antigravity",
+    "cursor.exe": "Cursor",
+    "windowsterminal.exe": "Terminal",
+    "powershell.exe": "PowerShell",
+    "whatsapp.root.exe": "WhatsApp",
+    "discord.exe": "Discord",
+    "slack.exe": "Slack",
+    "telegram.exe": "Telegram",
+    "notion.exe": "Notion",
+    "notepad.exe": "Notepad",
+    "winword.exe": "Word",
+    "excel.exe": "Excel",
+    "outlook.exe": "Outlook",
+    "explorer.exe": "Explorer",
+}
+
+
+def _get_active_app_name() -> str:
+    """Return a friendly name for the currently focused Windows app."""
+    try:
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return "Unknown"
+        pid = wintypes.DWORD(0)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if not pid.value:
+            return "Unknown"
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        hproc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+        if not hproc:
+            return "Unknown"
+        try:
+            buf = ctypes.create_unicode_buffer(512)
+            size = wintypes.DWORD(512)
+            if kernel32.QueryFullProcessImageNameW(hproc, 0, buf, ctypes.byref(size)):
+                exe = Path(buf.value).name.lower()
+                if exe in _FRIENDLY_APP_NAMES:
+                    return _FRIENDLY_APP_NAMES[exe]
+                return Path(buf.value).stem.replace("_", " ").title()
+        finally:
+            kernel32.CloseHandle(hproc)
+    except Exception:
+        pass
+    return "Unknown"
 
 # ---------------------------------------------------------------------------
 # Audio & transcription constants
@@ -203,6 +257,14 @@ user32.GetAsyncKeyState.restype = ctypes.c_short
 kernel32.GetCurrentThreadId.restype = wintypes.DWORD
 kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
 kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+kernel32.OpenProcess.restype = wintypes.HANDLE
+kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+kernel32.CloseHandle.restype = wintypes.BOOL
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+user32.GetWindowThreadProcessId.restype = wintypes.DWORD
 
 
 def _is_modifier_held() -> bool:
@@ -325,6 +387,9 @@ class EchoClientApp:
 
         self.model: Optional[WhisperModel] = None
         self._model_lock = threading.Lock()
+        self._transcribe_lock = threading.Lock()
+        self.ducker = MediaDucker(duck_factor=0.18)
+        self._current_app_name = "Unknown"
         self.device_label = "loading..."
         self.last_transcript = self.history[0]["text"] if self.history else ""
 
@@ -474,6 +539,7 @@ class EchoClientApp:
         with self._audio_lock:
             self._audio_chunks = []
             self._recording = True
+        self._current_app_name = _get_active_app_name()
 
         mic_name = self.config.get("microphone", "Default")
         device_idx = self._mic_index_map.get(mic_name) if mic_name != "Default" else None
@@ -498,10 +564,60 @@ class EchoClientApp:
             threading.Timer(1.5, lambda: self._set_state("ready")).start()
             return
 
+        if self.config.get("auto_duck_media", True):
+            self.ducker.duck()
         self._set_state("recording")
+        self.ui.set_pill_preview("")
         self._pill_show("Listening...", RED)
         if self.config.get("sound_effects", True):
             play_start()
+        if self.config.get("live_preview", True):
+            threading.Thread(target=self._live_preview_loop, daemon=True).start()
+
+    def _live_preview_loop(self) -> None:
+        """Periodically transcribe latest speech for a live preview above the pill."""
+        last_sent = ""
+        while not self._stop_event.is_set():
+            time.sleep(0.95)
+            with self._audio_lock:
+                if not self._recording or not self._audio_chunks:
+                    return
+                if not self.config.get("live_preview", True):
+                    return
+                # Snapshot latest ~4.5 seconds
+                chunks_copy = list(self._audio_chunks)
+            audio = np.concatenate(chunks_copy, axis=0)
+            if len(audio) < int(SAMPLE_RATE * 0.65):
+                continue
+            if len(audio) > int(SAMPLE_RATE * 4.5):
+                audio = audio[-int(SAMPLE_RATE * 4.5):]
+            if float(np.sqrt(np.mean(np.square(audio)))) < MIN_RMS:
+                continue
+            if not self._transcribe_lock.acquire(blocking=False):
+                continue
+            try:
+                if not self._recording or self.model is None:
+                    return
+                lang_cfg = self.config.get("language", "en")
+                lang = None if lang_cfg in ("", "auto", None) else lang_cfg
+                segs, _ = self.model.transcribe(
+                    audio,
+                    language=lang,
+                    beam_size=1,
+                    vad_filter=True,
+                    condition_on_previous_text=False,
+                    initial_prompt=self._build_initial_prompt(),
+                )
+                partial = " ".join(s.text.strip() for s in segs).strip()
+                if self.config.get("manglish_mode", True) and partial:
+                    partial = transliterate_malayalam(partial)
+                if partial and partial != last_sent and self._recording:
+                    last_sent = partial
+                    self.ui.set_pill_preview(partial)
+            except Exception:
+                pass
+            finally:
+                self._transcribe_lock.release()
 
     def _stop_recording_and_transcribe(self) -> None:
         if not self._recording:
@@ -588,41 +704,53 @@ class EchoClientApp:
             lang = None if lang_cfg in ("", "auto", None) else lang_cfg
 
             t0 = time.monotonic()
-            segments, _ = self.model.transcribe(
-                audio,
-                language=lang,
-                beam_size=1,
-                vad_filter=True,
-                vad_parameters={"min_silence_duration_ms": 350},
-                condition_on_previous_text=False,
-                initial_prompt=self._build_initial_prompt(),
-            )
+            with self._transcribe_lock:
+                segments, _ = self.model.transcribe(
+                    audio,
+                    language=lang,
+                    beam_size=1,
+                    vad_filter=True,
+                    vad_parameters={"min_silence_duration_ms": 350},
+                    condition_on_previous_text=False,
+                    initial_prompt=self._build_initial_prompt(),
+                )
             text = " ".join(seg.text.strip() for seg in segments).strip()
             if self.config.get("manglish_mode", True) and text:
                 text = transliterate_malayalam(text)
             elapsed_ms = int((time.monotonic() - t0) * 1000)
 
             if not text or (duration < 1.0 and text.lower() in HALLUCINATION_PHRASES):
+                self.ui.set_pill_preview("")
                 self.ui.hide_pill()
                 self._set_state("ready")
                 return
 
             self.last_transcript = text
             self._append_history(text)
-            self.stats = record_dictation_stat(self.stats, text, duration, elapsed_ms)
+            self.stats = record_dictation_stat(
+                self.stats,
+                text,
+                duration,
+                elapsed_ms,
+                app_name=self._current_app_name,
+                manglish_words=_MANGLISH_SET,
+            )
             self.ui.push_stats(self.stats)
-            print(f"[PASTED] ({duration:.1f}s -> {elapsed_ms}ms) {text}")
+            print(f"[PASTED] ({self._current_app_name} | {duration:.1f}s -> {elapsed_ms}ms) {text}")
             _paste_text(text, restore_clipboard=bool(self.config.get("restore_clipboard", True)))
 
+            self.ui.set_pill_preview("")
             self.ui.hide_pill()
             self._set_state("ready")
         except Exception as exc:
             print(f"[ERROR] Transcription failed: {exc}")
             self._pill_show("Error", RED)
             time.sleep(1.0)
+            self.ui.set_pill_preview("")
             self.ui.hide_pill()
             self._set_state("ready")
         finally:
+            self.ducker.restore()
             self._busy = False
 
     # ---------------- Low-level keyboard hook ----------------

@@ -10,11 +10,12 @@ from pathlib import Path
 import queue
 import time
 import tkinter as tk
+from tkinter import filedialog
 from typing import Any, Callable, Optional
 
 import customtkinter as ctk
 import pyperclip
-from PIL import Image, ImageDraw, ImageTk
+from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 from config import (
     APP_DIR,
@@ -24,6 +25,7 @@ from config import (
     MODEL_OPTIONS,
     compute_streak,
     default_stats,
+    export_stats_csv,
 )
 
 LOGO_PNG = APP_DIR / "assets" / "logo.png"
@@ -426,7 +428,9 @@ class FlowUI:
         self._last_state = "loading"
         self._last_device_label = "loading…"
         self._active_tab = "settings"
+        self._chart_range = "7D"
         self._pill_visible = False
+        self._pill_preview = ""
         self._audio_level = 0.0
         self._pill_level_smooth = 0.0
 
@@ -482,6 +486,9 @@ class FlowUI:
 
     def set_audio_level(self, level: float) -> None:
         self._audio_level = max(0.0, min(1.0, level))
+
+    def set_pill_preview(self, text: str) -> None:
+        self._pill_preview = text.strip()
 
     def show_window(self) -> None:
         self._queue.put(("win_show", None))
@@ -581,18 +588,24 @@ class FlowUI:
         self._pill_color = RED
         self._pill_w = 152
         self._pill_h = 48
+        self._pill_win_w = 340
+        self._pill_win_h = 92
         self._pill_scale = 3
+        try:
+            self._pill_font = ImageFont.truetype("C:/Windows/Fonts/seguisb.ttf", 12 * self._pill_scale)
+        except Exception:
+            self._pill_font = ImageFont.load_default()
         hmod = _k32.GetModuleHandleW(None)
         ex_style = WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST
         self._pill_hwnd = _u32.CreateWindowExW(
-            ex_style, "STATIC", "", WS_POPUP, 0, 0, self._pill_w, self._pill_h, None, None, hmod, None
+            ex_style, "STATIC", "", WS_POPUP, 0, 0, self._pill_win_w, self._pill_win_h, None, None, hmod, None
         )
         _u32.ShowWindow(self._pill_hwnd, SW_HIDE)
 
     def _pill_coords(self) -> tuple[int, int]:
         left, top, right, bottom = _get_active_work_area()
-        x = left + (right - left - self._pill_w) // 2
-        y = bottom - self._pill_h - 22
+        x = left + (right - left - self._pill_win_w) // 2
+        y = bottom - self._pill_win_h - 22
         return x, y
 
     def _render_pill_frame(
@@ -604,24 +617,50 @@ class FlowUI:
         lvl: float,
     ) -> None:
         s = self._pill_scale
-        w, h = self._pill_w * s, self._pill_h * s
-        img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        cw, ch = self._pill_win_w * s, self._pill_win_h * s
+        pw, ph = self._pill_w * s, self._pill_h * s
+        img = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
         draw = ImageDraw.Draw(img)
 
+        # Optional live streaming preview bubble tucked cleanly above the capsule
+        preview = self._pill_preview if (is_recording or is_transcribing) else ""
+        if preview:
+            shown = preview if len(preview) <= 44 else "…" + preview[-43:]
+            bbox = draw.textbbox((0, 0), shown, font=self._pill_font)
+            tw = bbox[2] - bbox[0]
+            th = bbox[3] - bbox[1]
+            bw = min(cw - 8 * s, tw + 22 * s)
+            bh = th + 14 * s
+            bx0 = (cw - bw) / 2.0
+            by0 = ch - ph - 8 * s - bh
+            draw.rounded_rectangle(
+                [bx0, by0, bx0 + bw, by0 + bh],
+                radius=bh / 2.0,
+                fill=(18, 18, 22, 238),
+                outline=(255, 255, 255, 36),
+                width=max(1, s),
+            )
+            tx = bx0 + (bw - tw) / 2.0 - bbox[0]
+            ty = by0 + (bh - th) / 2.0 - bbox[1]
+            draw.text((tx, ty), shown, fill=(244, 244, 247, 255), font=self._pill_font)
+
+        # Main horizontal capsule pill anchored at the bottom center
+        px0 = (cw - pw) / 2.0
+        py0 = ch - ph
         pad = 2 * s
         draw.rounded_rectangle(
-            [pad, pad, w - pad, h - pad],
-            radius=(h - 2 * pad) // 2,
+            [px0 + pad, py0 + pad, px0 + pw - pad, py0 + ph - pad],
+            radius=(ph - 2 * pad) // 2,
             fill=(12, 12, 15, 248),
             outline=(255, 255, 255, 42),
             width=max(1, s),
         )
 
         profile = [0.40, 0.62, 0.85, 1.00, 0.90, 0.74, 0.58, 0.45, 0.34, 0.25]
-        cy = h / 2.0
+        cy = py0 + ph / 2.0
         bar_w = max(2, int(2.6 * s))
         bar_gap = 8.4 * s
-        start_x = 24.0 * s
+        start_x = px0 + 24.0 * s
         max_half_h = 12.0 * s
 
         for i in range(10):
@@ -641,7 +680,7 @@ class FlowUI:
                 fill=color,
             )
 
-        spin_cx = (self._pill_w - 24) * s
+        spin_cx = px0 + (self._pill_w - 24) * s
         spin_cy = cy
         r_in = 3.8 * s
         r_out = 8.6 * s
@@ -665,7 +704,7 @@ class FlowUI:
             draw.ellipse([x0 - rr, y0 - rr, x0 + rr, y0 + rr], fill=sc)
             draw.ellipse([x1 - rr, y1 - rr, x1 + rr, y1 + rr], fill=sc)
 
-        final = img.resize((self._pill_w, self._pill_h), Image.Resampling.LANCZOS)
+        final = img.resize((self._pill_win_w, self._pill_win_h), Image.Resampling.LANCZOS)
         px, py = self._pill_coords()
         _update_layered_pil(self._pill_hwnd, final, px, py)
 
@@ -1080,12 +1119,18 @@ class FlowUI:
         self._manglish_var = ctk.BooleanVar(value=bool(self._config.get("manglish_mode", True)))
         self._restore_var = ctk.BooleanVar(value=bool(self._config["restore_clipboard"]))
         self._pill_var = ctk.BooleanVar(value=bool(self._config["show_pill"]))
+        self._preview_var = ctk.BooleanVar(value=bool(self._config.get("live_preview", True)))
+        self._duck_var = ctk.BooleanVar(value=bool(self._config.get("auto_duck_media", True)))
         self._sound_var = ctk.BooleanVar(value=bool(self._config.get("sound_effects", True)))
         self._startup_var = ctk.BooleanVar(value=bool(self._config["start_with_windows"]))
 
         self._add_switch(c3, "Smart punctuation", "Capitalization, commas & periods", self._punct_var)
         self._divider(c3)
         self._add_switch(c3, "Manglish mode", "Keep Malayalam words in English letters", self._manglish_var)
+        self._divider(c3)
+        self._add_switch(c3, "Live preview", "Show partial words above pill while speaking", self._preview_var)
+        self._divider(c3)
+        self._add_switch(c3, "Duck media volume", "Lower music & video while holding hotkey", self._duck_var)
         self._divider(c3)
         self._add_switch(c3, "Restore clipboard", "Preserve copied text after pasting", self._restore_var)
         self._divider(c3)
@@ -1260,6 +1305,32 @@ class FlowUI:
         ctk.CTkLabel(inner, text=value, text_color=accent, font=(FONT_FAMILY, 24, "bold")).pack(anchor="w", pady=(2, 0))
         ctk.CTkLabel(inner, text=sub, text_color=MUTED, font=(FONT_FAMILY, 11)).pack(anchor="w")
 
+    def _set_chart_range(self, rng: str) -> None:
+        self._chart_range = rng
+        self._render_insights()
+
+    def _export_csv(self) -> None:
+        path = filedialog.asksaveasfilename(
+            parent=self.root,
+            title="Export Echo Client Insights",
+            defaultextension=".csv",
+            initialfile=f"echo-client-insights-{datetime.now().strftime('%Y-%m-%d')}.csv",
+            filetypes=[("CSV files", "*.csv"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            export_stats_csv(self._stats, Path(path))
+            self._saved_label.configure(text="✓  Exported CSV", text_color=GREEN)
+            if self._saved_label_timer:
+                self.root.after_cancel(self._saved_label_timer)
+            self._saved_label_timer = self.root.after(
+                2200,
+                lambda: self._saved_label.configure(text="●  Auto-saved locally", text_color=MUTED),
+            )
+        except Exception:
+            pass
+
     def _render_insights(self) -> None:
         for child in self._insights_view.winfo_children():
             child.destroy()
@@ -1271,6 +1342,13 @@ class FlowUI:
         total_sec = float(st.get("total_audio_sec", 0.0))
         total_ms = int(st.get("total_transcribe_ms", 0))
         daily: dict[str, int] = st.get("daily_words", {}) if isinstance(st.get("daily_words"), dict) else {}
+        hourly: dict[str, int] = st.get("hourly_words", {}) if isinstance(st.get("hourly_words"), dict) else {}
+        apps: dict[str, int] = st.get("app_words", {}) if isinstance(st.get("app_words"), dict) else {}
+        top_words: dict[str, int] = st.get("top_words", {}) if isinstance(st.get("top_words"), dict) else {}
+        manglish_cnt = int(st.get("manglish_dictations", 0))
+        longest = int(st.get("longest_dictation_words", 0))
+        fastest_wpm = int(st.get("fastest_wpm", 0))
+        best_streak = max(int(st.get("best_streak", 0)), compute_streak(daily))
 
         today_key = datetime.now().strftime("%Y-%m-%d")
         today_words = int(daily.get(today_key, 0))
@@ -1289,7 +1367,9 @@ class FlowUI:
         avg_wpm = int(round((total_words / total_sec) * 60.0)) if total_sec >= 2.0 else 0
         avg_lat = int(round(total_ms / total_dict)) if total_dict > 0 and total_ms > 0 else 0
         avg_words_per = round(total_words / total_dict, 1) if total_dict > 0 else 0
+        manglish_pct = int(round((manglish_cnt / total_dict) * 100)) if total_dict > 0 else 0
 
+        # --- Overview 2x2 KPI Grid ---
         self._section_label(self._insights_view, "Overview", top_pad=4)
         grid = ctk.CTkFrame(self._insights_view, fg_color="transparent")
         grid.pack(fill="x")
@@ -1307,74 +1387,224 @@ class FlowUI:
             TEXT,
         )
 
-        self._section_label(self._insights_view, "Last 7 Days", top_pad=10)
+        # --- #6 Speed Comparison Bar (Speaking vs 40 WPM typing) ---
+        if avg_wpm > 0:
+            ratio = avg_wpm / 40.0
+            cmp_card = self._card(self._insights_view)
+            cmp_in = ctk.CTkFrame(cmp_card, fg_color="transparent")
+            cmp_in.pack(fill="x", padx=14, pady=12)
+
+            top_cmp = ctk.CTkFrame(cmp_in, fg_color="transparent")
+            top_cmp.pack(fill="x", pady=(0, 8))
+            ctk.CTkLabel(top_cmp, text="Speed vs Typing", text_color=TEXT, font=(FONT_FAMILY, 12, "bold")).pack(side="left")
+            ctk.CTkLabel(
+                top_cmp,
+                text=f"{ratio:.1f}× faster" if ratio >= 1.0 else f"{ratio:.1f}×",
+                text_color=GREEN if ratio >= 1.2 else TEXT_SOFT,
+                fg_color=GREEN_SOFT if ratio >= 1.2 else CONTROL,
+                corner_radius=6,
+                font=(FONT_FAMILY, 10, "bold"),
+                padx=7,
+                pady=2,
+            ).pack(side="right")
+
+            max_wpm = max(avg_wpm, 80)
+            bcv = tk.Canvas(cmp_in, width=400, height=40, bg=SURFACE, highlightthickness=0)
+            bcv.pack(fill="x")
+            # Typing bar (40 WPM)
+            t_w = max(24, int((40 / max_wpm) * 280))
+            bcv.create_text(0, 9, text="Typing (40 WPM)", fill=MUTED, anchor="w", font=(FONT_FAMILY, 9))
+            bcv.create_rectangle(108, 4, 108 + t_w, 14, fill="#D4D4DC", outline="")
+            # Speaking bar
+            s_w = max(24, int((avg_wpm / max_wpm) * 280))
+            bcv.create_text(0, 30, text=f"You ({avg_wpm} WPM)", fill=TEXT, anchor="w", font=(FONT_FAMILY, 9, "bold"))
+            bcv.create_rectangle(108, 25, 108 + s_w, 35, fill=TEXT, outline="")
+
+        # --- #5 Activity Chart (7D / 30D Toggle + Export CSV) ---
+        hdr = ctk.CTkFrame(self._insights_view, fg_color="transparent")
+        hdr.pack(fill="x", padx=4, pady=(10, 5))
+        ctk.CTkLabel(hdr, text="ACTIVITY", text_color=MUTED, font=(FONT_FAMILY, 10, "bold")).pack(side="left")
+
+        right_hdr = ctk.CTkFrame(hdr, fg_color="transparent")
+        right_hdr.pack(side="right")
+        for rng in ("7D", "30D"):
+            active = self._chart_range == rng
+            ctk.CTkButton(
+                right_hdr,
+                text=rng,
+                width=38,
+                height=22,
+                corner_radius=6,
+                fg_color=TEXT if active else CONTROL,
+                hover_color=ACCENT_HOVER if active else CONTROL_HOVER,
+                text_color="#FFFFFF" if active else MUTED,
+                font=(FONT_FAMILY, 9, "bold"),
+                command=lambda r=rng: self._set_chart_range(r),
+            ).pack(side="left", padx=(0, 4))
+
+        ctk.CTkButton(
+            right_hdr,
+            text="Export CSV",
+            width=74,
+            height=22,
+            corner_radius=6,
+            fg_color=SURFACE,
+            hover_color=SURFACE_HOVER,
+            border_color=BORDER_STRONG,
+            border_width=1,
+            text_color=TEXT_SOFT,
+            font=(FONT_FAMILY, 9, "bold"),
+            command=self._export_csv,
+        ).pack(side="left", padx=(4, 0))
+
         chart_card = self._card(self._insights_view)
         chart_wrap = ctk.CTkFrame(chart_card, fg_color="transparent")
         chart_wrap.pack(fill="x", padx=12, pady=12)
 
-        days = [datetime.now().date() - timedelta(days=i) for i in range(6, -1, -1)]
+        num_days = 7 if self._chart_range == "7D" else 30
+        days = [datetime.now().date() - timedelta(days=i) for i in range(num_days - 1, -1, -1)]
         vals = [int(daily.get(d.strftime("%Y-%m-%d"), 0)) for d in days]
         max_val = max(vals) if any(vals) else 1
 
-        cw, ch = 404, 130
+        cw, ch = 404, 126
         cv = tk.Canvas(chart_wrap, width=cw, height=ch, bg=SURFACE, highlightthickness=0)
         cv.pack(fill="x")
+        base_y = 98
+        cv.create_line(8, base_y, cw - 8, base_y, fill=DIVIDER, width=1)
 
-        base_y = 100
-        cv.create_line(10, base_y, cw - 10, base_y, fill=DIVIDER, width=1)
-
-        slot = (cw - 20) / 7.0
+        slot = (cw - 16) / float(num_days)
+        bar_w = 24 if num_days == 7 else max(5, slot * 0.68)
         for i, (d, val) in enumerate(zip(days, vals)):
-            cx = 10 + slot * i + slot / 2.0
-            bar_w = 24
-            bar_h = max(4, int((val / max_val) * 70)) if val > 0 else 3
+            cx = 8 + slot * i + slot / 2.0
+            bar_h = max(4, int((val / max_val) * 68)) if val > 0 else 3
             y0 = base_y - bar_h
-            is_today = i == 6
+            is_today = i == num_days - 1
             fill = "#111114" if is_today else ("#9E9EA8" if val > 0 else "#E7E7EC")
-            cv.create_rectangle(cx - bar_w / 2, y0 + 4, cx + bar_w / 2, base_y, fill=fill, outline="")
-            cv.create_oval(cx - bar_w / 2, y0, cx + bar_w / 2, y0 + 8, fill=fill, outline="")
-            if val > 0:
-                cv.create_text(cx, y0 - 9, text=str(val), fill=TEXT if is_today else MUTED, font=(FONT_FAMILY, 9, "bold"))
-            day_lbl = "Today" if is_today else d.strftime("%a")
-            cv.create_text(cx, base_y + 15, text=day_lbl, fill=TEXT if is_today else MUTED, font=(FONT_FAMILY, 9))
+            cv.create_rectangle(cx - bar_w / 2, y0 + 2, cx + bar_w / 2, base_y, fill=fill, outline="")
+            if num_days == 7:
+                cv.create_oval(cx - bar_w / 2, y0, cx + bar_w / 2, y0 + 6, fill=fill, outline="")
+                if val > 0:
+                    cv.create_text(cx, y0 - 9, text=str(val), fill=TEXT if is_today else MUTED, font=(FONT_FAMILY, 9, "bold"))
+                cv.create_text(cx, base_y + 15, text="Today" if is_today else d.strftime("%a"), fill=TEXT if is_today else MUTED, font=(FONT_FAMILY, 9))
+            elif i in (0, 14, 29):
+                cv.create_text(cx, base_y + 15, text="Today" if is_today else d.strftime("%b %d"), fill=TEXT if is_today else MUTED, font=(FONT_FAMILY, 8))
 
-        self._section_label(self._insights_view, "Summary", top_pad=10)
+        # --- #1 Top Apps Used ---
+        self._section_label(self._insights_view, "Top Apps", top_pad=10)
+        apps_card = self._card(self._insights_view)
+        if not apps:
+            ctk.CTkLabel(apps_card, text="App breakdown appears after your next dictation.", text_color=MUTED, font=(FONT_FAMILY, 11)).pack(pady=14)
+        else:
+            sorted_apps = sorted(apps.items(), key=lambda kv: kv[1], reverse=True)[:5]
+            max_app = sorted_apps[0][1] or 1
+            for idx, (app_name, cnt) in enumerate(sorted_apps):
+                if idx > 0:
+                    self._divider(apps_card)
+                ar = ctk.CTkFrame(apps_card, fg_color="transparent")
+                ar.pack(fill="x", padx=14, pady=8)
+                top_ar = ctk.CTkFrame(ar, fg_color="transparent")
+                top_ar.pack(fill="x")
+                ctk.CTkLabel(top_ar, text=app_name, text_color=TEXT, font=(FONT_FAMILY, 12, "bold")).pack(side="left")
+                pct = int(round((cnt / max(total_words, 1)) * 100))
+                ctk.CTkLabel(top_ar, text=f"{cnt:,} words · {pct}%", text_color=MUTED, font=(FONT_FAMILY, 11)).pack(side="right")
+                prog = ctk.CTkProgressBar(ar, height=5, fg_color=CONTROL, progress_color=TEXT if idx == 0 else "#9E9EA8", corner_radius=3)
+                prog.pack(fill="x", pady=(4, 0))
+                prog.set(min(1.0, cnt / max_app))
+
+        # --- #3 Peak Hours (24h mini chart) ---
+        self._section_label(self._insights_view, "Peak Hours", top_pad=10)
+        hr_card = self._card(self._insights_view)
+        hr_wrap = ctk.CTkFrame(hr_card, fg_color="transparent")
+        hr_wrap.pack(fill="x", padx=12, pady=10)
+        h_vals = [int(hourly.get(str(h), 0)) for h in range(24)]
+        h_max = max(h_vals) if any(h_vals) else 1
+        peak_h = h_vals.index(max(h_vals)) if any(h_vals) else None
+        if peak_h is not None:
+            peak_lbl = datetime.strptime(str(peak_h), "%H").strftime("%I %p").lstrip("0")
+            ctk.CTkLabel(hr_wrap, text=f"Most active around {peak_lbl}", text_color=TEXT_SOFT, font=(FONT_FAMILY, 11, "bold")).pack(anchor="w", pady=(0, 6))
+        hcv = tk.Canvas(hr_wrap, width=404, height=62, bg=SURFACE, highlightthickness=0)
+        hcv.pack(fill="x")
+        h_slot = (404 - 16) / 24.0
+        for h, hv in enumerate(h_vals):
+            cx = 8 + h_slot * h + h_slot / 2.0
+            bh = max(3, int((hv / h_max) * 34)) if hv > 0 else 2
+            is_pk = peak_h == h and hv > 0
+            hcv.create_rectangle(cx - 5, 40 - bh, cx + 5, 40, fill=TEXT if is_pk else ("#A1A1AA" if hv > 0 else "#E9E9EE"), outline="")
+            if h in (0, 6, 12, 18, 23):
+                lbl = "12a" if h == 0 else ("6a" if h == 6 else ("12p" if h == 12 else ("6p" if h == 18 else "11p")))
+                hcv.create_text(cx, 52, text=lbl, fill=MUTED, font=(FONT_FAMILY, 8))
+
+        # --- #2 Top Words & Manglish Count ---
+        self._section_label(self._insights_view, "Most Used Words & Manglish", top_pad=10)
+        w_card = self._card(self._insights_view)
+        w_in = ctk.CTkFrame(w_card, fg_color="transparent")
+        w_in.pack(fill="x", padx=14, pady=11)
+
+        m_row = ctk.CTkFrame(w_in, fg_color="transparent")
+        m_row.pack(fill="x", pady=(0, 8))
+        ctk.CTkLabel(m_row, text="Manglish dictations", text_color=TEXT, font=(FONT_FAMILY, 12)).pack(side="left")
+        ctk.CTkLabel(
+            m_row,
+            text=f"{manglish_cnt} ({manglish_pct}%)",
+            text_color=TEXT_SOFT,
+            fg_color=CONTROL,
+            corner_radius=6,
+            font=(FONT_FAMILY, 10, "bold"),
+            padx=8,
+            pady=2,
+        ).pack(side="right")
+
+        if top_words:
+            sorted_w = sorted(top_words.items(), key=lambda kv: kv[1], reverse=True)[:10]
+            chips_row = ctk.CTkFrame(w_in, fg_color="transparent")
+            chips_row.pack(fill="x")
+            row_f = ctk.CTkFrame(chips_row, fg_color="transparent")
+            row_f.pack(fill="x", pady=2)
+            for idx, (word, cnt) in enumerate(sorted_w):
+                if idx == 5:
+                    row_f = ctk.CTkFrame(chips_row, fg_color="transparent")
+                    row_f.pack(fill="x", pady=2)
+                ctk.CTkLabel(
+                    row_f,
+                    text=f"{word} · {cnt}",
+                    text_color=TEXT_SOFT,
+                    fg_color=CONTROL,
+                    corner_radius=6,
+                    font=(FONT_FAMILY, 10),
+                    padx=7,
+                    pady=2,
+                ).pack(side="left", padx=(0, 5))
+        else:
+            ctk.CTkLabel(w_in, text="Top words will appear as you dictate.", text_color=MUTED, font=(FONT_FAMILY, 11)).pack(anchor="w")
+
+        # --- #4 Personal Records & Summary ---
+        self._section_label(self._insights_view, "Personal Records", top_pad=10)
         strip = self._card(self._insights_view)
         mins = int(total_sec // 60)
         secs = int(total_sec % 60)
         dur_str = f"{mins}m {secs}s" if mins else f"{secs}s"
 
-        r1 = self._row(strip, "Current Streak", "Consecutive days using Echo Client", pady=9)
-        ctk.CTkLabel(
-            r1,
-            text=f"{streak} day{'s' if streak != 1 else ''}",
-            text_color=AMBER if streak > 0 else MUTED,
-            fg_color=AMBER_SOFT if streak > 0 else CONTROL,
-            corner_radius=7,
-            font=(FONT_FAMILY, 11, "bold"),
-            padx=9,
-            pady=3,
-        ).pack(side="right")
+        def _stat_row(label: str, sub: str, val: str, badge_fg: str = CONTROL, badge_tc: str = TEXT_SOFT, top_div: bool = True) -> None:
+            if top_div:
+                self._divider(strip)
+            r = self._row(strip, label, sub, pady=8)
+            ctk.CTkLabel(
+                r, text=val, text_color=badge_tc, fg_color=badge_fg,
+                corner_radius=7, font=(FONT_FAMILY, 11, "bold"), padx=9, pady=3,
+            ).pack(side="right")
+
+        _stat_row("Longest Dictation", "Most words in a single hold", f"{longest} words", top_div=False)
+        _stat_row("Fastest Burst", "Peak speaking pace", f"{fastest_wpm} WPM" if fastest_wpm else "—")
+        _stat_row("Current Streak", "Consecutive active days", f"{streak} day{'s' if streak != 1 else ''}", AMBER_SOFT if streak else CONTROL, AMBER if streak else MUTED)
+        _stat_row("Best Streak", "All-time longest streak", f"{best_streak} day{'s' if best_streak != 1 else ''}")
+        _stat_row("Total Audio Spoken", "Recorded across all dictations", dur_str)
 
         self._divider(strip)
-        r2 = self._row(strip, "Total Audio Spoken", "Recorded across all dictations", pady=9)
-        ctk.CTkLabel(r2, text=dur_str, text_color=TEXT_SOFT, font=(FONT_FAMILY, 12, "bold")).pack(side="right")
-
-        self._divider(strip)
-        r3 = self._row(strip, "Reset Insights", "Clear all word counts & daily history", pady=9)
+        r_rst = self._row(strip, "Reset Insights", "Clear all stats, apps, and charts", pady=8)
         ctk.CTkButton(
-            r3,
-            text="Reset",
-            width=66,
-            height=26,
-            fg_color=SURFACE,
-            hover_color=RED_SOFT,
-            border_color=BORDER_STRONG,
-            border_width=1,
-            text_color=RED,
-            font=(FONT_FAMILY, 11),
-            corner_radius=7,
-            command=self._on_reset_stats,
+            r_rst, text="Reset", width=66, height=26, fg_color=SURFACE, hover_color=RED_SOFT,
+            border_color=BORDER_STRONG, border_width=1, text_color=RED,
+            font=(FONT_FAMILY, 11), corner_radius=7, command=self._on_reset_stats,
         ).pack(side="right")
 
     # ------------------------------------------------------------------
@@ -1411,6 +1641,8 @@ class FlowUI:
             "manglish_mode": bool(self._manglish_var.get()),
             "restore_clipboard": bool(self._restore_var.get()),
             "show_pill": bool(self._pill_var.get()),
+            "live_preview": bool(self._preview_var.get()),
+            "auto_duck_media": bool(self._duck_var.get()),
             "sound_effects": bool(self._sound_var.get()),
             "start_with_windows": bool(self._startup_var.get()),
             "custom_words": self._words_entry.get().strip(),
