@@ -135,6 +135,37 @@ def _window_class(hwnd: int) -> str:
     return buf.value if n > 0 else ""
 
 
+_NON_TEXT_UIA_TYPES = {
+    50000,  # Button
+    50002,  # CheckBox
+    50005,  # Hyperlink
+    50006,  # Image
+    50007,  # ListItem
+    50011,  # MenuItem
+    50013,  # RadioButton
+    50014,  # ScrollBar
+    50019,  # TabItem
+    50021,  # ToolBar
+    50024,  # TreeItem
+    50037,  # TitleBar
+}
+
+_CHAT_AND_EDITOR_APPS = {
+    "WhatsApp",
+    "Discord",
+    "Slack",
+    "Telegram",
+    "VS Code",
+    "Antigravity",
+    "Cursor",
+    "Notion",
+    "Notepad",
+    "Word",
+    "Terminal",
+    "PowerShell",
+}
+
+
 def _has_pasteable_target() -> bool:
     """Best-effort check whether a text input / editable area is currently focused."""
     try:
@@ -154,16 +185,16 @@ def _has_pasteable_target() -> bool:
             focus_cls = _window_class(focus_hwnd)
             if focus_cls in _NO_PASTE_CLASSES:
                 return False
-            # Explicit blinking caret reported by Windows
             if gui.hwndCaret or (gui.rcCaret.bottom - gui.rcCaret.top) > 0:
                 return True
-            # Classic Win32 edit / rich edit / terminal windows
             if any(k in focus_cls for k in ("Edit", "RichEdit", "Scintilla", "ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS")):
                 return True
         else:
             focus_cls = fg_cls
 
-        # UI Automation check for Chrome / Electron / modern XAML apps
+        active_app = _get_active_app_name()
+
+        # UI Automation check for Chrome / WebView2 / Electron / modern XAML apps
         try:
             import comtypes
             import comtypes.client
@@ -177,18 +208,22 @@ def _has_pasteable_target() -> bool:
                 el = uia.GetFocusedElement()
                 if el:
                     ct = el.CurrentControlType
-                    # Edit=50004, ComboBox=50003, Document=50030
+                    # Edit=50004, ComboBox=50003
                     if ct in (50004, 50003):
                         return True
-                    if ct == 50030:
-                        # Writable document (e.g., contenteditable, Word, Notion) vs read-only web page
+                    # Definitely non-text UI element (Button, Image, ListItem, etc.)
+                    if ct in _NON_TEXT_UIA_TYPES:
+                        return False
+                    if ct == 50030:  # Document
+                        # WebView2/Electron chat & editor apps (e.g. WhatsApp) often omit ValuePattern
+                        if active_app in _CHAT_AND_EDITOR_APPS:
+                            return True
                         try:
                             vp = el.GetCurrentPattern(10002)  # UIA_ValuePatternId
                             if vp:
                                 return True
                         except Exception:
                             pass
-                        # Check keyboard focusable + enabled editable state via TextPattern / IsEnabled
                         try:
                             is_ro = el.GetCurrentPropertyValue(30093)  # UIA_ValueIsReadOnlyPropertyId
                             if is_ro is False:
@@ -196,14 +231,15 @@ def _has_pasteable_target() -> bool:
                         except Exception:
                             pass
                         return False
-                    # Definitely non-text UI element (Button, Pane, ListItem, Window, Image, etc.)
+                    # WhatsApp/WebView2 contenteditable often surfaces as Group(50026)/Pane(50033)/Custom(50025)/Text(50020)
+                    if active_app in _CHAT_AND_EDITOR_APPS and ct in (50020, 50025, 50026, 50032, 50033):
+                        return True
                     return False
             finally:
                 comtypes.CoUninitialize()
         except Exception:
             pass
 
-        # Fallback: if foreground is a browser/IDE we couldn't inspect, assume non-desktop is okay
         return fg_cls not in _NO_PASTE_CLASSES
     except Exception:
         return True
