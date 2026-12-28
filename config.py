@@ -1,0 +1,130 @@
+"""Persistent configuration and Windows startup helper for Whisper Flow."""
+
+from __future__ import annotations
+
+import json
+import sys
+import winreg
+from pathlib import Path
+from typing import Any
+
+APP_DIR = Path(__file__).resolve().parent
+CONFIG_PATH = APP_DIR / "config.json"
+HISTORY_PATH = APP_DIR / "history.json"
+RUN_KEY_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_VALUE_NAME = "WhisperFlowLocal"
+
+HOTKEY_MAP: dict[str, int] = {
+    "Caps Lock": 0x14,   # VK_CAPITAL
+    "Right Ctrl": 0xA3,  # VK_RCONTROL
+    "Right Alt": 0xA5,   # VK_RMENU
+    "F8": 0x77,          # VK_F8
+    "F9": 0x78,          # VK_F9
+}
+
+MODEL_OPTIONS = [
+    "large-v3-turbo",
+    "medium",
+    "small",
+    "base",
+]
+
+DEVICE_OPTIONS = [
+    "cuda",
+    "cpu",
+]
+
+LANGUAGE_OPTIONS = [
+    "en",
+    "auto",
+    "hi",
+    "es",
+    "fr",
+    "de",
+    "ja",
+    "zh",
+    "ta",
+    "ml",
+]
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "hotkey": "Caps Lock",
+    "model": "large-v3-turbo",
+    "device": "cuda",
+    "language": "en",
+    "microphone": "Default",
+    "smart_punctuation": True,
+    "restore_clipboard": True,
+    "show_pill": True,
+    "start_with_windows": False,
+    "custom_words": "",
+}
+
+
+def load_config() -> dict[str, Any]:
+    cfg = dict(DEFAULT_CONFIG)
+    if CONFIG_PATH.exists():
+        try:
+            data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                for key in DEFAULT_CONFIG:
+                    if key in data:
+                        cfg[key] = data[key]
+        except Exception:
+            pass
+    # Keep startup toggle synced with actual registry state
+    cfg["start_with_windows"] = is_startup_enabled()
+    return cfg
+
+
+def save_config(cfg: dict[str, Any]) -> None:
+    clean = {k: cfg.get(k, DEFAULT_CONFIG[k]) for k in DEFAULT_CONFIG}
+    CONFIG_PATH.write_text(json.dumps(clean, indent=2), encoding="utf-8")
+
+
+def load_history(limit: int = 15) -> list[dict[str, str]]:
+    if HISTORY_PATH.exists():
+        try:
+            data = json.loads(HISTORY_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                return data[:limit]
+        except Exception:
+            pass
+    return []
+
+
+def save_history(items: list[dict[str, str]], limit: int = 15) -> None:
+    HISTORY_PATH.write_text(json.dumps(items[:limit], indent=2), encoding="utf-8")
+
+
+def _startup_command() -> str:
+    pythonw = Path(sys.prefix) / "Scripts" / "pythonw.exe"
+    if not pythonw.exists():
+        # Fall back to pythonw next to base python if inside venv
+        alt = Path(sys.executable).with_name("pythonw.exe")
+        pythonw = alt if alt.exists() else Path(sys.executable)
+    app_py = APP_DIR / "app.py"
+    return f'"{pythonw}" "{app_py}" --minimized'
+
+
+def is_startup_enabled() -> bool:
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY_PATH, 0, winreg.KEY_READ) as key:
+            winreg.QueryValueEx(key, RUN_VALUE_NAME)
+            return True
+    except OSError:
+        return False
+
+
+def set_startup_enabled(enabled: bool) -> None:
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY_PATH, 0, winreg.KEY_SET_VALUE) as key:
+            if enabled:
+                winreg.SetValueEx(key, RUN_VALUE_NAME, 0, winreg.REG_SZ, _startup_command())
+            else:
+                try:
+                    winreg.DeleteValue(key, RUN_VALUE_NAME)
+                except FileNotFoundError:
+                    pass
+    except OSError as exc:
+        print(f"[WARN] Could not update Windows startup setting: {exc}")

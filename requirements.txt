@@ -1,0 +1,9 @@
+faster-whisper>=1.2.0
+nvidia-cublas-cu12
+nvidia-cudnn-cu12
+sounddevice>=0.5.0
+numpy>=2.0.0
+pyperclip>=1.9.0
+pystray>=0.19.0
+pillow>=11.0.0
+customtkinter>=5.2.0

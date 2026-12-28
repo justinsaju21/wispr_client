@@ -1,0 +1,618 @@
+"""
+Whisper Flow - Local offline voice dictation with a Wispr Flow-inspired UI.
+
+- Hold Caps Lock (or your chosen hotkey) anywhere to speak.
+- Release to transcribe locally with faster-whisper and paste into the active box.
+- Settings persist automatically in config.json (including Start with Windows).
+- Pass --minimized to start silently in the system tray.
+"""
+
+from __future__ import annotations
+
+import ctypes
+from ctypes import wintypes
+from datetime import datetime
+import os
+import queue
+import site
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any, Optional
+
+# ---------------------------------------------------------------------------
+# Make pip-installed NVIDIA CUDA DLLs visible to CTranslate2 on Windows
+# ---------------------------------------------------------------------------
+def _register_nvidia_dlls() -> None:
+    if os.name != "nt":
+        return
+    roots = list(site.getsitepackages())
+    venv_sp = Path(sys.prefix) / "Lib" / "site-packages"
+    if venv_sp.exists() and str(venv_sp) not in roots:
+        roots.insert(0, str(venv_sp))
+
+    dll_dirs: list[str] = []
+    for root in roots:
+        nvidia_dir = Path(root) / "nvidia"
+        if not nvidia_dir.is_dir():
+            continue
+        for sub in nvidia_dir.iterdir():
+            bin_dir = sub / "bin"
+            if bin_dir.is_dir():
+                p = str(bin_dir)
+                dll_dirs.append(p)
+                try:
+                    os.add_dll_directory(p)
+                except OSError:
+                    pass
+    if dll_dirs:
+        os.environ["PATH"] = ";".join(dll_dirs) + ";" + os.environ.get("PATH", "")
+
+
+_register_nvidia_dlls()
+
+import numpy as np
+import pyperclip
+import pystray
+import sounddevice as sd
+from faster_whisper import WhisperModel
+from PIL import Image, ImageDraw
+
+from config import (
+    HOTKEY_MAP,
+    load_config,
+    load_history,
+    save_config,
+    save_history,
+    set_startup_enabled,
+)
+from ui import AMBER, BLUE, GREEN, RED, FlowUI
+
+# ---------------------------------------------------------------------------
+# Audio & transcription constants
+# ---------------------------------------------------------------------------
+SAMPLE_RATE = 16000
+CHANNELS = 1
+MIN_DURATION_SEC = 0.25
+TAIL_RECORD_SEC = 0.12
+MIN_RMS = 0.003
+
+BASE_PUNCT_PROMPT = (
+    "Hello, how are you? This is a clear, properly capitalized and punctuated sentence. "
+    "Yes, let's get that done right away!"
+)
+
+HALLUCINATION_PHRASES = {
+    "thank you.",
+    "thank you",
+    "thank you for watching.",
+    "thanks for watching.",
+    "please subscribe.",
+    "bye.",
+    "you",
+}
+
+# ---------------------------------------------------------------------------
+# Win32 constants & structs
+# ---------------------------------------------------------------------------
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+WH_KEYBOARD_LL = 13
+WM_KEYDOWN = 0x0100
+WM_KEYUP = 0x0101
+WM_SYSKEYDOWN = 0x0104
+WM_SYSKEYUP = 0x0105
+WM_QUIT = 0x0012
+LLKHF_INJECTED = 0x10
+
+VK_CAPITAL = 0x14
+VK_CONTROL = 0x11
+VK_SHIFT = 0x10
+VK_MENU = 0x12
+VK_V = 0x56
+
+INPUT_KEYBOARD = 1
+KEYEVENTF_KEYUP = 0x0002
+ULONG_PTR = ctypes.c_size_t
+
+
+class KBDLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [
+        ("vkCode", wintypes.DWORD),
+        ("scanCode", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class KEYBDINPUT(ctypes.Structure):
+    _fields_ = [
+        ("wVk", wintypes.WORD),
+        ("wScan", wintypes.WORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", wintypes.LONG),
+        ("dy", wintypes.LONG),
+        ("mouseData", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class HARDWAREINPUT(ctypes.Structure):
+    _fields_ = [
+        ("uMsg", wintypes.DWORD),
+        ("wParamL", wintypes.WORD),
+        ("wParamH", wintypes.WORD),
+    ]
+
+
+class _INPUT_UNION(ctypes.Union):
+    _fields_ = [
+        ("ki", KEYBDINPUT),
+        ("mi", MOUSEINPUT),
+        ("hi", HARDWAREINPUT),
+    ]
+
+
+class INPUT(ctypes.Structure):
+    _fields_ = [
+        ("type", wintypes.DWORD),
+        ("u", _INPUT_UNION),
+    ]
+
+
+HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+
+user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD]
+user32.SetWindowsHookExW.restype = wintypes.HANDLE
+user32.CallNextHookEx.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
+user32.CallNextHookEx.restype = ctypes.c_ssize_t
+user32.UnhookWindowsHookEx.argtypes = [wintypes.HANDLE]
+user32.UnhookWindowsHookEx.restype = wintypes.BOOL
+user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+user32.GetMessageW.restype = wintypes.BOOL
+user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.PostThreadMessageW.restype = wintypes.BOOL
+user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+user32.SendInput.restype = wintypes.UINT
+user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+user32.GetAsyncKeyState.restype = ctypes.c_short
+kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+
+
+def _is_modifier_held() -> bool:
+    for vk in (VK_SHIFT, VK_CONTROL, VK_MENU):
+        if user32.GetAsyncKeyState(vk) & 0x8000:
+            return True
+    return False
+
+
+def _send_ctrl_v() -> None:
+    def key_input(vk: int, flags: int = 0) -> INPUT:
+        inp = INPUT()
+        inp.type = INPUT_KEYBOARD
+        inp.u.ki = KEYBDINPUT(wVk=vk, wScan=0, dwFlags=flags, time=0, dwExtraInfo=0)
+        return inp
+
+    events = (INPUT * 4)(
+        key_input(VK_CONTROL, 0),
+        key_input(VK_V, 0),
+        key_input(VK_V, KEYEVENTF_KEYUP),
+        key_input(VK_CONTROL, KEYEVENTF_KEYUP),
+    )
+    user32.SendInput(4, events, ctypes.sizeof(INPUT))
+
+
+def _paste_text(text: str, restore_clipboard: bool = True) -> None:
+    prev_clipboard: Optional[str] = None
+    if restore_clipboard:
+        try:
+            prev_clipboard = pyperclip.paste()
+        except Exception:
+            prev_clipboard = None
+
+    pyperclip.copy(text)
+    time.sleep(0.03)
+    _send_ctrl_v()
+
+    if restore_clipboard and prev_clipboard is not None:
+        def _restore() -> None:
+            time.sleep(0.25)
+            try:
+                if pyperclip.paste() == text:
+                    pyperclip.copy(prev_clipboard)
+            except Exception:
+                pass
+
+        threading.Thread(target=_restore, daemon=True).start()
+
+
+def _list_microphones() -> tuple[list[str], dict[str, int]]:
+    names = ["Default"]
+    name_to_index: dict[str, int] = {}
+    seen: set[str] = set()
+    try:
+        for idx, dev in enumerate(sd.query_devices()):
+            if dev.get("max_input_channels", 0) > 0:
+                name = str(dev.get("name", "")).strip()
+                if name and name not in seen:
+                    seen.add(name)
+                    # Keep dropdown labels tidy
+                    display = name[:38] + "…" if len(name) > 39 else name
+                    names.append(display)
+                    name_to_index[display] = idx
+    except Exception:
+        pass
+    return names, name_to_index
+
+
+def _make_tray_icon(color: str) -> Image.Image:
+    size = 64
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.ellipse((4, 4, size - 4, size - 4), fill="#16161C", outline="#2E2E3A", width=3)
+    draw.ellipse((18, 18, size - 18, size - 18), fill=color)
+    return img
+
+
+# ---------------------------------------------------------------------------
+# Main application
+# ---------------------------------------------------------------------------
+class WhisperFlowApp:
+    def __init__(self, start_minimized: bool = False) -> None:
+        self.config: dict[str, Any] = load_config()
+        self.history: list[dict[str, str]] = load_history()
+        self._mic_options, self._mic_index_map = _list_microphones()
+
+        self.model: Optional[WhisperModel] = None
+        self._model_lock = threading.Lock()
+        self.device_label = "loading..."
+        self.last_transcript = self.history[0]["text"] if self.history else ""
+
+        self._target_vk = HOTKEY_MAP.get(self.config.get("hotkey", "Caps Lock"), VK_CAPITAL)
+        self._recording = False
+        self._key_held = False
+        self._busy = False
+        self._cmd_queue: queue.Queue[str] = queue.Queue()
+        self._stream: Optional[sd.InputStream] = None
+        self._audio_chunks: list[np.ndarray] = []
+        self._audio_lock = threading.Lock()
+
+        self._stop_event = threading.Event()
+        self._hook_thread_id: Optional[int] = None
+        self._hook_handle = None
+        self._hook_proc_ref = None
+
+        self.tray: Optional[pystray.Icon] = None
+        self.ui = FlowUI(
+            config=self.config,
+            mic_options=self._mic_options,
+            history=self.history,
+            on_config_change=self._on_config_change,
+            on_clear_history=self._on_clear_history,
+            on_quit=self.quit,
+            start_minimized=start_minimized,
+        )
+
+    # ---------------- Config & History ----------------
+    def _on_config_change(self, new_cfg: dict[str, Any], reload_model: bool) -> None:
+        prev_startup = self.config.get("start_with_windows", False)
+        self.config = dict(new_cfg)
+        self._target_vk = HOTKEY_MAP.get(self.config.get("hotkey", "Caps Lock"), VK_CAPITAL)
+        save_config(self.config)
+
+        if self.config["start_with_windows"] != prev_startup:
+            set_startup_enabled(bool(self.config["start_with_windows"]))
+
+        if not self.config["show_pill"]:
+            self.ui.hide_pill()
+
+        if reload_model:
+            threading.Thread(target=self._load_model, daemon=True).start()
+
+    def _on_clear_history(self) -> None:
+        self.history = []
+        save_history(self.history)
+        self.ui.push_history(self.history)
+
+    def _append_history(self, text: str) -> None:
+        entry = {
+            "time": datetime.now().strftime("%I:%M %p · %b %d"),
+            "text": text,
+        }
+        self.history.insert(0, entry)
+        self.history = self.history[:15]
+        save_history(self.history)
+        self.ui.push_history(self.history)
+
+    def _build_initial_prompt(self) -> Optional[str]:
+        parts: list[str] = []
+        if self.config.get("smart_punctuation", True):
+            parts.append(BASE_PUNCT_PROMPT)
+        custom = str(self.config.get("custom_words", "")).strip()
+        if custom:
+            parts.append(f"Vocabulary: {custom}.")
+        return " ".join(parts) if parts else None
+
+    # ---------------- Status sync ----------------
+    def _set_state(self, state: str, device_label: Optional[str] = None) -> None:
+        if device_label is not None:
+            self.device_label = device_label
+        self.ui.set_status(state, device_label=self.device_label)
+        if self.tray:
+            colors = {
+                "loading": AMBER,
+                "ready": GREEN,
+                "recording": RED,
+                "transcribing": BLUE,
+                "error": RED,
+            }
+            hk = self.config.get("hotkey", "Caps Lock")
+            titles = {
+                "loading": "Whisper Flow (Loading model...)",
+                "ready": f"Whisper Flow ({self.device_label}) - Hold {hk}",
+                "recording": "Whisper Flow - Listening...",
+                "transcribing": "Whisper Flow - Transcribing...",
+                "error": "Whisper Flow - Error",
+            }
+            self.tray.icon = _make_tray_icon(colors.get(state, GREEN))
+            self.tray.title = titles.get(state, "Whisper Flow")
+
+    def _pill_show(self, text: str, color: str) -> None:
+        if self.config.get("show_pill", True):
+            self.ui.show_pill(text, color)
+
+    # ---------------- Whisper model ----------------
+    def _load_model(self) -> None:
+        if not self._model_lock.acquire(blocking=False):
+            return
+        try:
+            model_name = self.config.get("model", "large-v3-turbo")
+            device = self.config.get("device", "cuda")
+            self._set_state("loading", f"{model_name} · loading")
+            self._pill_show(f"Loading {model_name}...", AMBER)
+            print(f"[INFO] Loading '{model_name}' on {device.upper()}...")
+
+            try:
+                compute_type = "float16" if device == "cuda" else "int8"
+                loaded = WhisperModel(model_name, device=device, compute_type=compute_type)
+                label = f"{model_name} · {'GPU' if device == 'cuda' else 'CPU'}"
+            except Exception as exc:
+                print(f"[WARN] {device.upper()} load failed ({exc}). Falling back to CPU 'small' (int8)...")
+                loaded = WhisperModel("small", device="cpu", compute_type="int8")
+                label = "small · CPU"
+
+            self.model = loaded
+            self._set_state("ready", label)
+            self.ui.hide_pill()
+            print(f"[READY] Loaded {label}.")
+        finally:
+            self._model_lock.release()
+
+    # ---------------- Audio recording ----------------
+    def _audio_callback(self, indata: np.ndarray, frames: int, time_info, status) -> None:
+        with self._audio_lock:
+            if self._recording:
+                self._audio_chunks.append(indata[:, 0].copy())
+
+    def _start_recording(self) -> None:
+        if self._recording or self._busy or self.model is None:
+            return
+        with self._audio_lock:
+            self._audio_chunks = []
+            self._recording = True
+
+        mic_name = self.config.get("microphone", "Default")
+        device_idx = self._mic_index_map.get(mic_name) if mic_name != "Default" else None
+
+        try:
+            self._stream = sd.InputStream(
+                samplerate=SAMPLE_RATE,
+                channels=CHANNELS,
+                dtype="float32",
+                blocksize=1024,
+                device=device_idx,
+                callback=self._audio_callback,
+            )
+            self._stream.start()
+        except Exception as exc:
+            print(f"[ERROR] Microphone error: {exc}")
+            with self._audio_lock:
+                self._recording = False
+            self._set_state("error")
+            self._pill_show("Mic error", RED)
+            threading.Timer(1.2, self.ui.hide_pill).start()
+            threading.Timer(1.5, lambda: self._set_state("ready")).start()
+            return
+
+        self._set_state("recording")
+        self._pill_show("Listening...", RED)
+
+    def _stop_recording_and_transcribe(self) -> None:
+        if not self._recording:
+            return
+        self._busy = True
+        threading.Thread(target=self._finalize_and_transcribe, daemon=True).start()
+
+    def _audio_worker(self) -> None:
+        while not self._stop_event.is_set():
+            try:
+                cmd = self._cmd_queue.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if cmd == "start":
+                if self._key_held and not self._recording and not self._busy and self.model is not None:
+                    self._start_recording()
+            elif cmd == "stop":
+                if self._recording:
+                    self._stop_recording_and_transcribe()
+
+    def _finalize_and_transcribe(self) -> None:
+        try:
+            time.sleep(TAIL_RECORD_SEC)
+            with self._audio_lock:
+                self._recording = False
+                chunks = self._audio_chunks
+                self._audio_chunks = []
+
+            stream = self._stream
+            self._stream = None
+            if stream is not None:
+                try:
+                    stream.stop()
+                    stream.close()
+                except Exception:
+                    pass
+
+            if not chunks:
+                self.ui.hide_pill()
+                self._set_state("ready")
+                return
+
+            audio = np.concatenate(chunks, axis=0)
+            duration = len(audio) / SAMPLE_RATE
+            rms = float(np.sqrt(np.mean(np.square(audio))))
+
+            if duration < MIN_DURATION_SEC or rms < MIN_RMS:
+                self.ui.hide_pill()
+                self._set_state("ready")
+                return
+
+            self._set_state("transcribing")
+            self._pill_show("Transcribing...", BLUE)
+
+            lang_cfg = self.config.get("language", "en")
+            lang = None if lang_cfg in ("", "auto", None) else lang_cfg
+
+            t0 = time.monotonic()
+            segments, _ = self.model.transcribe(
+                audio,
+                language=lang,
+                beam_size=1,
+                vad_filter=True,
+                vad_parameters={"min_silence_duration_ms": 350},
+                condition_on_previous_text=False,
+                initial_prompt=self._build_initial_prompt(),
+            )
+            text = " ".join(seg.text.strip() for seg in segments).strip()
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+
+            if not text or (duration < 1.0 and text.lower() in HALLUCINATION_PHRASES):
+                self.ui.hide_pill()
+                self._set_state("ready")
+                return
+
+            self.last_transcript = text
+            self._append_history(text)
+            print(f"[PASTED] ({duration:.1f}s -> {elapsed_ms}ms) {text}")
+            _paste_text(text, restore_clipboard=bool(self.config.get("restore_clipboard", True)))
+
+            self.ui.hide_pill()
+            self._set_state("ready")
+        except Exception as exc:
+            print(f"[ERROR] Transcription failed: {exc}")
+            self._pill_show("Error", RED)
+            time.sleep(1.0)
+            self.ui.hide_pill()
+            self._set_state("ready")
+        finally:
+            self._busy = False
+
+    # ---------------- Low-level keyboard hook ----------------
+    def _hook_proc(self, n_code: int, w_param: int, l_param: int) -> int:
+        if n_code >= 0:
+            kb = ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+            if kb.vkCode == self._target_vk and not (kb.flags & LLKHF_INJECTED):
+                # Allow Shift/Ctrl/Alt + Caps Lock to toggle normal Caps Lock
+                if self._target_vk == VK_CAPITAL and _is_modifier_held() and not self._key_held:
+                    return user32.CallNextHookEx(self._hook_handle, n_code, w_param, l_param)
+
+                if w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                    if not self._key_held:
+                        self._key_held = True
+                        self._cmd_queue.put_nowait("start")
+                    return 1
+                if w_param in (WM_KEYUP, WM_SYSKEYUP):
+                    if self._key_held:
+                        self._key_held = False
+                        self._cmd_queue.put_nowait("stop")
+                    return 1
+        return user32.CallNextHookEx(self._hook_handle, n_code, w_param, l_param)
+
+    def _run_hook_loop(self) -> None:
+        self._hook_thread_id = kernel32.GetCurrentThreadId()
+        self._hook_proc_ref = HOOKPROC(self._hook_proc)
+        hmod = kernel32.GetModuleHandleW(None)
+        self._hook_handle = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._hook_proc_ref, hmod, 0)
+        if not self._hook_handle:
+            err = ctypes.get_last_error()
+            print(f"[ERROR] Failed to install keyboard hook (error={err}).")
+            return
+        print("[INFO] Global hotkey hook active.")
+
+        msg = wintypes.MSG()
+        while not self._stop_event.is_set():
+            ret = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
+            if ret <= 0:
+                break
+
+        if self._hook_handle:
+            user32.UnhookWindowsHookEx(self._hook_handle)
+            self._hook_handle = None
+
+    # ---------------- System tray & lifecycle ----------------
+    def _open_settings(self, icon=None, item=None) -> None:
+        self.ui.show_window()
+
+    def _copy_last(self, icon=None, item=None) -> None:
+        if self.last_transcript:
+            pyperclip.copy(self.last_transcript)
+
+    def quit(self, icon=None, item=None) -> None:
+        self._stop_event.set()
+        if self._hook_thread_id:
+            user32.PostThreadMessageW(self._hook_thread_id, WM_QUIT, 0, 0)
+        if self.tray:
+            try:
+                self.tray.stop()
+            except Exception:
+                pass
+        self.ui.shutdown()
+
+    def run(self) -> None:
+        menu = pystray.Menu(
+            pystray.MenuItem("Open Settings", self._open_settings, default=True),
+            pystray.MenuItem("Copy last transcript", self._copy_last),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Quit", self.quit),
+        )
+        self.tray = pystray.Icon("whisper_flow", _make_tray_icon(AMBER), "Whisper Flow (Loading...)", menu)
+
+        threading.Thread(target=self.tray.run, daemon=True).start()
+        threading.Thread(target=self._audio_worker, daemon=True).start()
+        threading.Thread(target=self._run_hook_loop, daemon=True).start()
+        threading.Thread(target=self._load_model, daemon=True).start()
+
+        try:
+            self.ui.run()
+        except KeyboardInterrupt:
+            self.quit()
+
+
+if __name__ == "__main__":
+    minimized = "--minimized" in sys.argv
+    app = WhisperFlowApp(start_minimized=minimized)
+    app.run()
