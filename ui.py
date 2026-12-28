@@ -30,21 +30,21 @@ LOGO_PNG = APP_DIR / "assets" / "logo.png"
 LOGO_ICO = APP_DIR / "assets" / "logo.ico"
 
 # ---------------------------------------------------------------------------
-# Color Palette (Obsidian / Slate / Violet accent)
+# Color Palette (Monochrome Obsidian / Neutral Slate / Crisp White)
 # ---------------------------------------------------------------------------
-BG = "#0A0A0D"
-SURFACE = "#131318"
-SURFACE_HOVER = "#181820"
-CONTROL = "#1C1C25"
-CONTROL_HOVER = "#262633"
-BORDER = "#24242F"
-DIVIDER = "#1D1D26"
-TEXT = "#F4F4F7"
-TEXT_SOFT = "#C9C9D4"
-MUTED = "#7F7F8E"
-ACCENT = "#7C6AF7"
-ACCENT_HOVER = "#6B58EA"
-ACCENT_SOFT = "#1E1A36"
+BG = "#0A0A0C"
+SURFACE = "#121216"
+SURFACE_HOVER = "#18181D"
+CONTROL = "#1B1B21"
+CONTROL_HOVER = "#26262E"
+BORDER = "#24242C"
+DIVIDER = "#1D1D24"
+TEXT = "#F5F5F7"
+TEXT_SOFT = "#C8C8D0"
+MUTED = "#82828E"
+ACCENT = "#F5F5F7"
+ACCENT_HOVER = "#DCDCE2"
+ACCENT_SOFT = "#1E1E24"
 GREEN = "#22C55E"
 GREEN_SOFT = "#102819"
 RED = "#EF4444"
@@ -635,7 +635,7 @@ class FlowUI:
         ctk.CTkLabel(
             title_row,
             text="LOCAL",
-            text_color="#B4A9FB",
+            text_color=TEXT_SOFT,
             fg_color=ACCENT_SOFT,
             corner_radius=6,
             font=(FONT_FAMILY, 9, "bold"),
@@ -932,10 +932,11 @@ class FlowUI:
             width=120,
             height=29,
             fg_color=CONTROL,
-            selected_color=ACCENT,
-            selected_hover_color=ACCENT_HOVER,
+            selected_color="#3A3A44",
+            selected_hover_color="#484854",
             unselected_color=CONTROL,
             unselected_hover_color=CONTROL_HOVER,
+            text_color=TEXT,
             font=(FONT_FAMILY, 11, "bold"),
             corner_radius=8,
             command=lambda _: self._emit_change(reload_model=True),
@@ -1000,10 +1001,10 @@ class FlowUI:
             width=44,
             switch_width=40,
             switch_height=22,
-            progress_color=ACCENT,
-            fg_color="#2A2A36",
+            progress_color="#D4D4DC",
+            fg_color="#27272F",
             button_color="#FFFFFF",
-            button_hover_color="#E4E4EA",
+            button_hover_color="#E8E8EE",
             command=lambda: self._emit_change(reload_model=False),
         ).pack(side="right")
 
@@ -1089,7 +1090,7 @@ class FlowUI:
                 width=62,
                 height=23,
                 fg_color=CONTROL,
-                hover_color=ACCENT,
+                hover_color="#34343F",
                 text_color=TEXT,
                 font=(FONT_FAMILY, 10, "bold"),
                 corner_radius=6,
@@ -1170,7 +1171,7 @@ class FlowUI:
             "Total Words",
             f"{total_words:,}",
             f"+{today_words:,} today · {total_chars:,} chars",
-            accent="#B4A9FB",
+            accent=TEXT,
         )
         self._kpi_tile(
             grid, 1, 0,
@@ -1217,7 +1218,7 @@ class FlowUI:
             bar_h = max(4, int((val / max_val) * 70)) if val > 0 else 3
             y0 = base_y - bar_h
             is_today = i == 6
-            fill = ACCENT if is_today else ("#3F396E" if val > 0 else "#22222C")
+            fill = "#F5F5F7" if is_today else ("#4B4B57" if val > 0 else "#22222A")
             # Rounded top bar
             cv.create_rectangle(cx - bar_w / 2, y0 + 4, cx + bar_w / 2, base_y, fill=fill, outline="")
             cv.create_oval(cx - bar_w / 2, y0, cx + bar_w / 2, y0 + 8, fill=fill, outline="")
