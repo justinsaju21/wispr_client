@@ -1,44 +1,69 @@
-"""Wispr Flow-inspired dark-mode settings window and floating status pill."""
+"""Studio-grade dark-mode UI for Whisper Flow (inspired by Wispr Flow / Linear)."""
 
 from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+import math
 import queue
+import time
 import tkinter as tk
 from typing import Any, Callable, Optional
 
 import customtkinter as ctk
 import pyperclip
 
-from config import DEVICE_OPTIONS, HOLD_DELAY_OPTIONS, HOTKEY_MAP, LANGUAGE_OPTIONS, MODEL_OPTIONS
+from config import HOLD_DELAY_OPTIONS, HOTKEY_MAP, LANGUAGE_OPTIONS, MODEL_OPTIONS
 
-# Palette inspired by Wispr Flow's calm dark UI
-BG = "#0E0E11"
-CARD = "#16161C"
-CARD_ALT = "#1E1E26"
-BORDER = "#26262F"
-TEXT = "#F4F4F6"
-MUTED = "#8E8E98"
+# ---------------------------------------------------------------------------
+# Color Palette (Obsidian / Slate / Violet accent)
+# ---------------------------------------------------------------------------
+BG = "#0A0A0D"
+SURFACE = "#131318"
+SURFACE_HOVER = "#181820"
+CONTROL = "#1C1C25"
+CONTROL_HOVER = "#262633"
+BORDER = "#24242F"
+DIVIDER = "#1D1D26"
+TEXT = "#F4F4F7"
+TEXT_SOFT = "#C9C9D4"
+MUTED = "#7F7F8E"
 ACCENT = "#7C6AF7"
-ACCENT_HOVER = "#6A58E8"
+ACCENT_HOVER = "#6B58EA"
+ACCENT_SOFT = "#1E1A36"
 GREEN = "#22C55E"
+GREEN_SOFT = "#102819"
 RED = "#EF4444"
+RED_SOFT = "#2B1416"
 BLUE = "#3B82F6"
+BLUE_SOFT = "#12213B"
 AMBER = "#EAB308"
+AMBER_SOFT = "#2A230D"
 
+FONT_FAMILY = "Segoe UI"
+
+# ---------------------------------------------------------------------------
+# Win32 helpers (dark title bar, non-activating pill, multi-monitor work area)
+# ---------------------------------------------------------------------------
 GWL_EXSTYLE = -20
 WS_EX_LAYERED = 0x00080000
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_TOPMOST = 0x00000008
 WS_EX_NOACTIVATE = 0x08000000
 
-STATUS_COLORS = {
-    "loading": AMBER,
-    "ready": GREEN,
-    "recording": RED,
-    "transcribing": BLUE,
-    "error": RED,
+DWMWA_USE_IMMUTABLE_DARK_MODE = 20
+DWMWA_CAPTION_COLOR = 35
+HWND_TOPMOST = wintypes.HWND(-1)
+SWP_NOSIZE = 0x0001
+SWP_NOACTIVATE = 0x0010
+MONITOR_DEFAULTTONEAREST = 0x00000002
+
+STATUS_META: dict[str, tuple[str, str, str]] = {
+    "loading": (AMBER, AMBER_SOFT, "Loading Whisper model…"),
+    "ready": (GREEN, GREEN_SOFT, "Ready to dictate"),
+    "recording": (RED, RED_SOFT, "Listening…"),
+    "transcribing": (BLUE, BLUE_SOFT, "Transcribing…"),
+    "error": (RED, RED_SOFT, "Check microphone or model"),
 }
 
 
@@ -60,14 +85,26 @@ class _MONITORINFO(ctypes.Structure):
     ]
 
 
-HWND_TOPMOST = wintypes.HWND(-1)
-SWP_NOSIZE = 0x0001
-SWP_NOACTIVATE = 0x0010
-MONITOR_DEFAULTTONEAREST = 0x00000002
+def _enable_dark_titlebar(window: tk.Wm) -> None:
+    """Apply native Windows 11 dark titlebar matching our #0A0A0D canvas."""
+    try:
+        window.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(window.winfo_id()) or window.winfo_id()
+        dark = ctypes.c_int(1)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            hwnd, DWMWA_USE_IMMUTABLE_DARK_MODE, ctypes.byref(dark), ctypes.sizeof(dark)
+        )
+        # COLORREF is 0x00BBGGRR -> #0A0A0D
+        caption = ctypes.c_int(0x000D0A0A)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            hwnd, DWMWA_CAPTION_COLOR, ctypes.byref(caption), ctypes.sizeof(caption)
+        )
+    except Exception:
+        pass
 
 
 def _get_active_work_area() -> tuple[int, int, int, int]:
-    """Return (left, top, right, bottom) of the active monitor excluding the taskbar."""
+    """Return (left, top, right, bottom) of the active monitor excluding taskbar."""
     user32 = ctypes.windll.user32
     hwnd = user32.GetForegroundWindow()
     hmon = user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
@@ -94,8 +131,24 @@ def _apply_no_activate(widget: tk.Toplevel) -> None:
         pass
 
 
+def _draw_logo_mark(canvas: tk.Canvas) -> None:
+    """Minimal 5-bar rounded soundwave brand icon inside a violet badge."""
+    w, h = 34, 34
+    cx, cy = w / 2, h / 2
+    bars = [(-9, 5), (-4.5, 11), (0, 16), (4.5, 10), (9, 5)]
+    canvas.create_oval(0, 0, w, h, fill=ACCENT, outline="")
+    for dx, bh in bars:
+        x = cx + dx
+        y0 = cy - bh / 2
+        y1 = cy + bh / 2
+        canvas.create_line(x, y0, x, y1, fill="#FFFFFF", width=2.4, capstyle="round")
+
+
+# ---------------------------------------------------------------------------
+# Main UI class
+# ---------------------------------------------------------------------------
 class FlowUI:
-    """Single Tk/CTk event loop hosting both the Settings window and floating pill."""
+    """Single Tk/CTk event loop hosting both the polished Settings window and floating pill."""
 
     def __init__(
         self,
@@ -113,23 +166,25 @@ class FlowUI:
         self._on_config_change = on_config_change
         self._on_clear_history = on_clear_history
         self._on_quit = on_quit
-        self._start_minimized = start_minimized
 
         self._queue: queue.Queue[tuple[str, Any]] = queue.Queue()
         self._save_timer: Optional[str] = None
         self._saved_label_timer: Optional[str] = None
         self._last_state = "loading"
-        self._last_device_label = "loading..."
+        self._last_device_label = "loading…"
+        self._active_tab = "settings"
+        self._pill_visible = False
 
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("dark-blue")
 
         self.root = ctk.CTk()
         self.root.title("Whisper Flow")
-        self.root.geometry("448x658")
-        self.root.minsize(420, 580)
+        self.root.geometry("486x706")
+        self.root.minsize(452, 620)
         self.root.configure(fg_color=BG)
         self.root.protocol("WM_DELETE_WINDOW", self.hide_window)
+        _enable_dark_titlebar(self.root)
 
         self._build_pill()
         self._build_main_window()
@@ -140,9 +195,10 @@ class FlowUI:
             self._center_window()
 
         self.root.after(25, self._poll_queue)
+        self.root.after(60, self._animate_waveforms)
 
     # ------------------------------------------------------------------
-    # Thread-safe external calls
+    # Thread-safe external API
     # ------------------------------------------------------------------
     def set_status(self, state: str, device_label: Optional[str] = None) -> None:
         self._queue.put(("status", (state, device_label)))
@@ -169,7 +225,7 @@ class FlowUI:
         self.root.mainloop()
 
     # ------------------------------------------------------------------
-    # Queue pump
+    # Queue & lightweight animation loop
     # ------------------------------------------------------------------
     def _poll_queue(self) -> None:
         try:
@@ -182,13 +238,16 @@ class FlowUI:
                     text, color = payload
                     self._pill_show_ui(text, color)
                 elif cmd == "pill_hide":
+                    self._pill_visible = False
                     self._pill.withdraw()
                 elif cmd == "win_show":
                     self.root.deiconify()
                     self.root.lift()
                     self.root.focus_force()
+                    _enable_dark_titlebar(self.root)
                 elif cmd == "history":
                     self._history = payload
+                    self._update_tab_labels()
                     self._render_history()
                 elif cmd == "quit":
                     self.root.destroy()
@@ -197,30 +256,73 @@ class FlowUI:
             pass
         self.root.after(25, self._poll_queue)
 
+    def _animate_waveforms(self) -> None:
+        t = time.monotonic()
+        active_color = STATUS_META.get(self._last_state, (GREEN, GREEN_SOFT, ""))[0]
+
+        # Hero card 5-bar waveform
+        if self._last_state in ("recording", "transcribing"):
+            speed = 8.5 if self._last_state == "recording" else 5.0
+            for i, line_id in enumerate(self._hero_bars):
+                amp = 3 + 9 * abs(math.sin(t * speed + i * 0.9))
+                x = 6 + i * 6
+                self._hero_wave.coords(line_id, x, 13 - amp / 2, x, 13 + amp / 2)
+                self._hero_wave.itemconfig(line_id, fill=active_color)
+        else:
+            heights = [4, 7, 10, 7, 4]
+            for i, line_id in enumerate(self._hero_bars):
+                x = 6 + i * 6
+                h = heights[i]
+                self._hero_wave.coords(line_id, x, 13 - h / 2, x, 13 + h / 2)
+                self._hero_wave.itemconfig(line_id, fill="#343442")
+
+        # Floating pill 4-bar waveform
+        if self._pill_visible:
+            pcolor = self._pill_color
+            speed = 9.0 if pcolor == RED else 5.5
+            for i, line_id in enumerate(self._pill_bars):
+                amp = 3 + 8 * abs(math.sin(t * speed + i * 1.0))
+                x = 4 + i * 5
+                self._pill_canvas.coords(line_id, x, 8 - amp / 2, x, 8 + amp / 2)
+                self._pill_canvas.itemconfig(line_id, fill=pcolor)
+
+        self.root.after(65 if (self._last_state in ("recording", "transcribing") or self._pill_visible) else 250, self._animate_waveforms)
+
     # ------------------------------------------------------------------
     # Floating non-focus-stealing status pill
     # ------------------------------------------------------------------
     def _build_pill(self) -> None:
+        self._pill_color = RED
         pill = tk.Toplevel(self.root)
         self._pill = pill
         pill.overrideredirect(True)
         pill.attributes("-topmost", True)
-        pill.attributes("-alpha", 0.95)
-        pill.configure(bg=CARD)
+        pill.attributes("-alpha", 0.96)
+        pill.configure(bg=SURFACE)
 
-        frame = tk.Frame(pill, bg=CARD, padx=14, pady=8, highlightthickness=1, highlightbackground=BORDER)
+        frame = tk.Frame(
+            pill,
+            bg=SURFACE,
+            padx=14,
+            pady=8,
+            highlightthickness=1,
+            highlightbackground="#323240",
+        )
         frame.pack()
 
-        self._pill_canvas = tk.Canvas(frame, width=12, height=12, bg=CARD, highlightthickness=0)
+        self._pill_canvas = tk.Canvas(frame, width=23, height=16, bg=SURFACE, highlightthickness=0)
         self._pill_canvas.pack(side=tk.LEFT, padx=(0, 8))
-        self._pill_dot = self._pill_canvas.create_oval(1, 1, 11, 11, fill=RED, outline="")
+        self._pill_bars = [
+            self._pill_canvas.create_line(4 + i * 5, 6, 4 + i * 5, 10, fill=RED, width=2.4, capstyle="round")
+            for i in range(4)
+        ]
 
         self._pill_label = tk.Label(
             frame,
-            text="Listening...",
+            text="Listening…",
             fg=TEXT,
-            bg=CARD,
-            font=("Segoe UI", 10, "bold"),
+            bg=SURFACE,
+            font=(FONT_FAMILY, 10, "bold"),
         )
         self._pill_label.pack(side=tk.LEFT)
 
@@ -229,7 +331,8 @@ class FlowUI:
         pill.withdraw()
 
     def _pill_show_ui(self, text: str, color: str) -> None:
-        self._pill_canvas.itemconfig(self._pill_dot, fill=color)
+        self._pill_color = color
+        self._pill_visible = True
         self._pill_label.config(text=text)
         self._pill.update_idletasks()
         self._position_pill()
@@ -251,305 +354,407 @@ class FlowUI:
 
         left, top, right, bottom = _get_active_work_area()
         x = left + (right - left - w) // 2
-        y = bottom - h - 24
+        y = bottom - h - 22
         user32.SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE)
 
     # ------------------------------------------------------------------
-    # Main Settings Window
+    # Main Window Layout
     # ------------------------------------------------------------------
     def _center_window(self) -> None:
         self.root.update_idletasks()
-        w, h = 448, 658
+        w, h = 486, 706
         sw = self.root.winfo_screenwidth()
         sh = self.root.winfo_screenheight()
         self.root.geometry(f"{w}x{h}+{(sw - w) // 2}+{(sh - h) // 2}")
 
-    def _card(self, parent: ctk.CTkBaseClass) -> ctk.CTkFrame:
-        frame = ctk.CTkFrame(parent, fg_color=CARD, border_color=BORDER, border_width=1, corner_radius=14)
-        frame.pack(fill="x", pady=(0, 10))
+    def _section_label(self, parent: ctk.CTkBaseClass, text: str, top_pad: int = 8) -> None:
+        ctk.CTkLabel(
+            parent,
+            text=text.upper(),
+            text_color=MUTED,
+            font=(FONT_FAMILY, 10, "bold"),
+        ).pack(anchor="w", padx=4, pady=(top_pad, 5))
+
+    def _card(self, parent: ctk.CTkBaseClass, border_color: str = BORDER) -> ctk.CTkFrame:
+        frame = ctk.CTkFrame(
+            parent,
+            fg_color=SURFACE,
+            border_color=border_color,
+            border_width=1,
+            corner_radius=14,
+        )
+        frame.pack(fill="x", pady=(0, 6))
         return frame
 
-    def _row(self, parent: ctk.CTkFrame, label: str, sub: str = "") -> ctk.CTkFrame:
+    def _divider(self, parent: ctk.CTkFrame) -> None:
+        ctk.CTkFrame(parent, fg_color=DIVIDER, height=1).pack(fill="x", padx=14)
+
+    def _row(self, parent: ctk.CTkFrame, label: str, sub: str = "", pady: int = 10) -> ctk.CTkFrame:
         row = ctk.CTkFrame(parent, fg_color="transparent")
-        row.pack(fill="x", padx=14, pady=7)
+        row.pack(fill="x", padx=14, pady=pady)
         left = ctk.CTkFrame(row, fg_color="transparent")
-        left.pack(side="left", fill="x", expand=True)
-        ctk.CTkLabel(left, text=label, text_color=TEXT, font=("Segoe UI", 13)).pack(anchor="w")
+        left.pack(side="left", fill="x", expand=True, padx=(0, 10))
+        ctk.CTkLabel(left, text=label, text_color=TEXT, font=(FONT_FAMILY, 13)).pack(anchor="w")
         if sub:
-            ctk.CTkLabel(left, text=sub, text_color=MUTED, font=("Segoe UI", 11)).pack(anchor="w")
+            ctk.CTkLabel(left, text=sub, text_color=MUTED, font=(FONT_FAMILY, 11)).pack(anchor="w")
         return row
 
     def _build_main_window(self) -> None:
-        container = ctk.CTkFrame(self.root, fg_color=BG)
-        container.pack(fill="both", expand=True, padx=16, pady=(14, 12))
+        shell = ctk.CTkFrame(self.root, fg_color=BG)
+        shell.pack(fill="both", expand=True, padx=18, pady=(16, 14))
 
-        # Header
-        header = ctk.CTkFrame(container, fg_color="transparent")
-        header.pack(fill="x", pady=(0, 12))
+        # --- Brand Header ---
+        header = ctk.CTkFrame(shell, fg_color="transparent")
+        header.pack(fill="x", pady=(0, 14))
 
-        brand = ctk.CTkFrame(header, fg_color="transparent")
-        brand.pack(side="left")
-        ctk.CTkLabel(brand, text="Whisper Flow", text_color=TEXT, font=("Segoe UI Semibold", 20)).pack(anchor="w")
-        ctk.CTkLabel(brand, text="Local offline voice dictation", text_color=MUTED, font=("Segoe UI", 11)).pack(anchor="w")
+        left = ctk.CTkFrame(header, fg_color="transparent")
+        left.pack(side="left")
+
+        logo = tk.Canvas(left, width=34, height=34, bg=BG, highlightthickness=0)
+        logo.pack(side="left", padx=(0, 11))
+        _draw_logo_mark(logo)
+
+        title_col = ctk.CTkFrame(left, fg_color="transparent")
+        title_col.pack(side="left")
+        title_row = ctk.CTkFrame(title_col, fg_color="transparent")
+        title_row.pack(anchor="w")
+        ctk.CTkLabel(title_row, text="Whisper Flow", text_color=TEXT, font=(FONT_FAMILY, 18, "bold")).pack(side="left")
+        ctk.CTkLabel(
+            title_row,
+            text="LOCAL",
+            text_color="#B4A9FB",
+            fg_color=ACCENT_SOFT,
+            corner_radius=6,
+            font=(FONT_FAMILY, 9, "bold"),
+            padx=6,
+            pady=1,
+        ).pack(side="left", padx=(8, 0))
+        ctk.CTkLabel(
+            title_col,
+            text="Private offline voice dictation",
+            text_color=MUTED,
+            font=(FONT_FAMILY, 11),
+        ).pack(anchor="w")
 
         self._model_badge = ctk.CTkLabel(
             header,
-            text="loading...",
-            text_color=MUTED,
-            fg_color=CARD_ALT,
-            corner_radius=10,
-            font=("Segoe UI", 11),
+            text="loading…",
+            text_color=TEXT_SOFT,
+            fg_color=CONTROL,
+            corner_radius=9,
+            font=(FONT_FAMILY, 10, "bold"),
             padx=10,
-            pady=4,
+            pady=5,
         )
-        self._model_badge.pack(side="right", pady=4)
+        self._model_badge.pack(side="right")
 
-        # Live status banner
-        banner = self._card(container)
-        banner_inner = ctk.CTkFrame(banner, fg_color="transparent")
-        banner_inner.pack(fill="x", padx=14, pady=12)
+        # --- Hero Status Card ---
+        self._hero_card = self._card(shell, border_color="#2B2B39")
+        hero_inner = ctk.CTkFrame(self._hero_card, fg_color="transparent")
+        hero_inner.pack(fill="x", padx=15, pady=13)
 
-        self._status_canvas = tk.Canvas(banner_inner, width=14, height=14, bg=CARD, highlightthickness=0)
-        self._status_canvas.pack(side="left", padx=(0, 10))
-        self._status_dot = self._status_canvas.create_oval(2, 2, 12, 12, fill=AMBER, outline="")
+        top_status = ctk.CTkFrame(hero_inner, fg_color="transparent")
+        top_status.pack(fill="x")
 
-        status_text = ctk.CTkFrame(banner_inner, fg_color="transparent")
-        status_text.pack(side="left", fill="x", expand=True)
+        # Status dot with subtle halo
+        self._status_canvas = tk.Canvas(top_status, width=18, height=18, bg=SURFACE, highlightthickness=0)
+        self._status_canvas.pack(side="left", padx=(0, 8))
+        self._status_halo = self._status_canvas.create_oval(1, 1, 17, 17, fill=AMBER_SOFT, outline="")
+        self._status_dot = self._status_canvas.create_oval(5, 5, 13, 13, fill=AMBER, outline="")
+
         self._status_title = ctk.CTkLabel(
-            status_text,
-            text="Loading Whisper model...",
+            top_status,
+            text="Loading Whisper model…",
             text_color=TEXT,
-            font=("Segoe UI Semibold", 14),
+            font=(FONT_FAMILY, 14, "bold"),
         )
-        self._status_title.pack(anchor="w")
-        self._status_hint = ctk.CTkLabel(
-            status_text,
-            text=self._hotkey_hint_text(),
+        self._status_title.pack(side="left")
+
+        # Animated mini waveform on the right
+        self._hero_wave = tk.Canvas(top_status, width=36, height=26, bg=SURFACE, highlightthickness=0)
+        self._hero_wave.pack(side="right")
+        self._hero_bars = [
+            self._hero_wave.create_line(6 + i * 6, 10, 6 + i * 6, 16, fill="#343442", width=2.8, capstyle="round")
+            for i in range(5)
+        ]
+
+        # Keycap hotkey hint row
+        self._keycap_row = ctk.CTkFrame(hero_inner, fg_color="transparent")
+        self._keycap_row.pack(fill="x", pady=(8, 0))
+        self._render_hotkey_keycaps()
+
+        # --- Custom Segmented Tab Switcher ---
+        tab_bar = ctk.CTkFrame(
+            shell,
+            fg_color=SURFACE,
+            border_color=BORDER,
+            border_width=1,
+            corner_radius=11,
+        )
+        tab_bar.pack(fill="x", pady=(10, 8))
+
+        self._tab_settings_btn = ctk.CTkButton(
+            tab_bar,
+            text="Settings",
+            height=30,
+            corner_radius=8,
+            fg_color=CONTROL_HOVER,
+            hover_color=CONTROL_HOVER,
+            text_color=TEXT,
+            font=(FONT_FAMILY, 12, "bold"),
+            command=lambda: self._switch_tab("settings"),
+        )
+        self._tab_settings_btn.pack(side="left", fill="x", expand=True, padx=(4, 2), pady=4)
+
+        self._tab_history_btn = ctk.CTkButton(
+            tab_bar,
+            text=self._history_tab_label(),
+            height=30,
+            corner_radius=8,
+            fg_color="transparent",
+            hover_color=SURFACE_HOVER,
             text_color=MUTED,
-            font=("Segoe UI", 11),
+            font=(FONT_FAMILY, 12, "bold"),
+            command=lambda: self._switch_tab("history"),
         )
-        self._status_hint.pack(anchor="w")
+        self._tab_history_btn.pack(side="left", fill="x", expand=True, padx=(2, 4), pady=4)
 
-        # Tabs: Controls / History
-        self._tabs = ctk.CTkTabview(
-            container,
-            fg_color=BG,
-            segmented_button_fg_color=CARD,
-            segmented_button_selected_color=ACCENT,
-            segmented_button_selected_hover_color=ACCENT_HOVER,
-            segmented_button_unselected_color=CARD,
-            segmented_button_unselected_hover_color=CARD_ALT,
-            text_color=TEXT,
-            corner_radius=12,
-        )
-        self._tabs.pack(fill="both", expand=True)
-        self._controls_tab = self._tabs.add("Controls")
-        self._history_tab = self._tabs.add("History")
+        # --- Content Area ---
+        self._content_frame = ctk.CTkFrame(shell, fg_color="transparent")
+        self._content_frame.pack(fill="both", expand=True)
 
-        self._build_controls_tab()
-        self._build_history_tab()
+        self._settings_view = ctk.CTkScrollableFrame(self._content_frame, fg_color="transparent")
+        self._history_view = ctk.CTkFrame(self._content_frame, fg_color="transparent")
 
-        # Footer
-        footer = ctk.CTkFrame(container, fg_color="transparent")
-        footer.pack(fill="x", pady=(8, 0))
+        self._build_settings_view()
+        self._build_history_view()
+        self._switch_tab("settings")
+
+        # --- Footer ---
+        ctk.CTkFrame(shell, fg_color=DIVIDER, height=1).pack(fill="x", pady=(10, 9))
+        footer = ctk.CTkFrame(shell, fg_color="transparent")
+        footer.pack(fill="x")
 
         self._saved_label = ctk.CTkLabel(
             footer,
-            text="Settings auto-save across restarts",
+            text="●  Auto-saved locally",
             text_color=MUTED,
-            font=("Segoe UI", 11),
+            font=(FONT_FAMILY, 11),
         )
         self._saved_label.pack(side="left")
 
-        btn_box = ctk.CTkFrame(footer, fg_color="transparent")
-        btn_box.pack(side="right")
+        btns = ctk.CTkFrame(footer, fg_color="transparent")
+        btns.pack(side="right")
 
         ctk.CTkButton(
-            btn_box,
+            btns,
             text="Hide to Tray",
-            width=96,
-            height=28,
-            fg_color=CARD_ALT,
-            hover_color="#2A2A35",
+            width=94,
+            height=30,
+            fg_color=CONTROL,
+            hover_color=CONTROL_HOVER,
+            border_color=BORDER,
+            border_width=1,
             text_color=TEXT,
-            font=("Segoe UI", 11),
+            font=(FONT_FAMILY, 11, "bold"),
             corner_radius=8,
             command=self.hide_window,
-        ).pack(side="left", padx=(0, 6))
+        ).pack(side="left", padx=(0, 8))
 
         ctk.CTkButton(
-            btn_box,
+            btns,
             text="Quit",
             width=58,
-            height=28,
-            fg_color="#2B181A",
-            hover_color="#402024",
+            height=30,
+            fg_color=RED_SOFT,
+            hover_color="#3B1A1D",
+            border_color="#492024",
+            border_width=1,
             text_color="#FCA5A5",
-            font=("Segoe UI", 11),
+            font=(FONT_FAMILY, 11, "bold"),
             corner_radius=8,
             command=self._on_quit,
         ).pack(side="left")
 
-    def _build_controls_tab(self) -> None:
-        scroll = ctk.CTkScrollableFrame(self._controls_tab, fg_color="transparent")
-        scroll.pack(fill="both", expand=True)
+    def _history_tab_label(self) -> str:
+        n = len(self._history)
+        return f"History ({n})" if n > 0 else "History"
 
-        # Card 1: Input & Hotkey
-        c1 = self._card(scroll)
-        r_hk = self._row(c1, "Hold Hotkey", "Hold to speak, release to paste")
+    def _update_tab_labels(self) -> None:
+        self._tab_history_btn.configure(text=self._history_tab_label())
+
+    def _switch_tab(self, tab: str) -> None:
+        self._active_tab = tab
+        if tab == "settings":
+            self._history_view.pack_forget()
+            self._settings_view.pack(fill="both", expand=True)
+            self._tab_settings_btn.configure(fg_color=CONTROL_HOVER, text_color=TEXT)
+            self._tab_history_btn.configure(fg_color="transparent", text_color=MUTED)
+        else:
+            self._settings_view.pack_forget()
+            self._history_view.pack(fill="both", expand=True)
+            self._tab_history_btn.configure(fg_color=CONTROL_HOVER, text_color=TEXT)
+            self._tab_settings_btn.configure(fg_color="transparent", text_color=MUTED)
+
+    def _render_hotkey_keycaps(self) -> None:
+        for child in self._keycap_row.winfo_children():
+            child.destroy()
+
+        ctk.CTkLabel(self._keycap_row, text="Hold", text_color=MUTED, font=(FONT_FAMILY, 11)).pack(side="left", padx=(0, 6))
+        hk = self._config.get("hotkey", "Alt + Caps Lock")
+        parts = [p.strip() for p in hk.split("+")]
+        for idx, part in enumerate(parts):
+            ctk.CTkLabel(
+                self._keycap_row,
+                text=part,
+                text_color=TEXT,
+                fg_color=CONTROL,
+                corner_radius=6,
+                font=(FONT_FAMILY, 10, "bold"),
+                padx=8,
+                pady=2,
+            ).pack(side="left")
+            if idx < len(parts) - 1:
+                ctk.CTkLabel(self._keycap_row, text="+", text_color=MUTED, font=(FONT_FAMILY, 11)).pack(side="left", padx=4)
+
+        tail = " to speak · release to paste"
+        if hk == "Alt + Caps Lock":
+            tail = " to speak · Caps Lock stays normal"
+        elif hk == "Caps Lock":
+            tail = " to speak · Shift+Caps toggles normally"
+        ctk.CTkLabel(self._keycap_row, text=tail, text_color=MUTED, font=(FONT_FAMILY, 11)).pack(side="left", padx=(6, 0))
+
+    def _build_option_menu(
+        self,
+        parent: ctk.CTkFrame,
+        values: list[str],
+        variable: ctk.StringVar,
+        width: int,
+        reload_model: bool = False,
+    ) -> ctk.CTkOptionMenu:
+        return ctk.CTkOptionMenu(
+            parent,
+            values=values,
+            variable=variable,
+            width=width,
+            height=30,
+            fg_color=CONTROL,
+            button_color=CONTROL,
+            button_hover_color=CONTROL_HOVER,
+            dropdown_fg_color=SURFACE,
+            dropdown_hover_color=CONTROL_HOVER,
+            dropdown_text_color=TEXT,
+            text_color=TEXT,
+            font=(FONT_FAMILY, 12),
+            corner_radius=8,
+            command=lambda _: self._emit_change(reload_model=reload_model),
+        )
+
+    def _build_settings_view(self) -> None:
+        s = self._settings_view
+
+        # --- INPUT & TRIGGER ---
+        self._section_label(s, "Input & Trigger", top_pad=4)
+        c1 = self._card(s)
+
+        r_hk = self._row(c1, "Hold Hotkey", "Trigger voice dictation anywhere")
         self._hotkey_var = ctk.StringVar(value=self._config["hotkey"])
-        ctk.CTkOptionMenu(
-            r_hk,
-            values=list(HOTKEY_MAP.keys()),
-            variable=self._hotkey_var,
-            width=155,
-            height=30,
-            fg_color=CARD_ALT,
-            button_color=CARD_ALT,
-            button_hover_color="#2C2C38",
-            dropdown_fg_color=CARD,
-            text_color=TEXT,
-            corner_radius=8,
-            command=lambda _: self._emit_change(reload_model=False),
-        ).pack(side="right")
+        self._build_option_menu(r_hk, list(HOTKEY_MAP.keys()), self._hotkey_var, 152).pack(side="right")
 
-        r_delay = self._row(c1, "Hold Delay (ms)", "Prevents accidental quick-tap triggers")
+        self._divider(c1)
+        r_delay = self._row(c1, "Hold Delay", "Ignore accidental quick taps (ms)")
         self._delay_var = ctk.StringVar(value=str(self._config.get("hold_delay_ms", 180)))
-        ctk.CTkOptionMenu(
-            r_delay,
-            values=HOLD_DELAY_OPTIONS,
-            variable=self._delay_var,
-            width=96,
-            height=30,
-            fg_color=CARD_ALT,
-            button_color=CARD_ALT,
-            button_hover_color="#2C2C38",
-            dropdown_fg_color=CARD,
-            text_color=TEXT,
-            corner_radius=8,
-            command=lambda _: self._emit_change(reload_model=False),
-        ).pack(side="right")
+        self._build_option_menu(r_delay, HOLD_DELAY_OPTIONS, self._delay_var, 92).pack(side="right")
 
+        self._divider(c1)
         r_mic = self._row(c1, "Microphone")
         mic_val = self._config["microphone"]
         if mic_val not in self._mic_options:
             mic_val = "Default"
         self._mic_var = ctk.StringVar(value=mic_val)
-        ctk.CTkOptionMenu(
-            r_mic,
-            values=self._mic_options,
-            variable=self._mic_var,
-            width=185,
-            height=30,
-            fg_color=CARD_ALT,
-            button_color=CARD_ALT,
-            button_hover_color="#2C2C38",
-            dropdown_fg_color=CARD,
-            text_color=TEXT,
-            corner_radius=8,
-            command=lambda _: self._emit_change(reload_model=False),
-        ).pack(side="right")
+        self._build_option_menu(r_mic, self._mic_options, self._mic_var, 192).pack(side="right")
 
-        r_lang = self._row(c1, "Language", "Use 'auto' to detect automatically")
+        self._divider(c1)
+        r_lang = self._row(c1, "Language", "Use 'auto' for English + Manglish")
         self._lang_var = ctk.StringVar(value=self._config["language"])
-        ctk.CTkOptionMenu(
-            r_lang,
-            values=LANGUAGE_OPTIONS,
-            variable=self._lang_var,
-            width=110,
-            height=30,
-            fg_color=CARD_ALT,
-            button_color=CARD_ALT,
-            button_hover_color="#2C2C38",
-            dropdown_fg_color=CARD,
-            text_color=TEXT,
-            corner_radius=8,
-            command=lambda _: self._emit_change(reload_model=False),
-        ).pack(side="right")
+        self._build_option_menu(r_lang, LANGUAGE_OPTIONS, self._lang_var, 98).pack(side="right")
 
-        # Card 2: Model & Compute
-        c2 = self._card(scroll)
-        r_mod = self._row(c2, "Whisper Model", "Reloads automatically on change")
+        # --- ENGINE ---
+        self._section_label(s, "Engine", top_pad=12)
+        c2 = self._card(s)
+
+        r_mod = self._row(c2, "Whisper Model", "Auto-reloads when changed")
         self._model_var = ctk.StringVar(value=self._config["model"])
-        ctk.CTkOptionMenu(
-            r_mod,
-            values=MODEL_OPTIONS,
-            variable=self._model_var,
-            width=148,
-            height=30,
-            fg_color=CARD_ALT,
-            button_color=CARD_ALT,
-            button_hover_color="#2C2C38",
-            dropdown_fg_color=CARD,
-            text_color=TEXT,
-            corner_radius=8,
-            command=lambda _: self._emit_change(reload_model=True),
-        ).pack(side="right")
+        self._build_option_menu(r_mod, MODEL_OPTIONS, self._model_var, 152, reload_model=True).pack(side="right")
 
-        r_dev = self._row(c2, "Processor", "GPU (RTX) is much faster")
+        self._divider(c2)
+        r_dev = self._row(c2, "Processor", "GPU recommended for low latency")
         self._device_var = ctk.StringVar(value="GPU" if self._config["device"] == "cuda" else "CPU")
         ctk.CTkSegmentedButton(
             r_dev,
             values=["GPU", "CPU"],
             variable=self._device_var,
             width=120,
-            height=28,
-            fg_color=CARD_ALT,
+            height=29,
+            fg_color=CONTROL,
             selected_color=ACCENT,
             selected_hover_color=ACCENT_HOVER,
-            unselected_color=CARD_ALT,
-            unselected_hover_color="#2C2C38",
+            unselected_color=CONTROL,
+            unselected_hover_color=CONTROL_HOVER,
+            font=(FONT_FAMILY, 11, "bold"),
             corner_radius=8,
             command=lambda _: self._emit_change(reload_model=True),
         ).pack(side="right")
 
-        # Card 3: Toggles
-        c3 = self._card(scroll)
+        # --- BEHAVIOR ---
+        self._section_label(s, "Behavior", top_pad=12)
+        c3 = self._card(s)
+
         self._punct_var = ctk.BooleanVar(value=bool(self._config["smart_punctuation"]))
         self._manglish_var = ctk.BooleanVar(value=bool(self._config.get("manglish_mode", True)))
         self._restore_var = ctk.BooleanVar(value=bool(self._config["restore_clipboard"]))
         self._pill_var = ctk.BooleanVar(value=bool(self._config["show_pill"]))
         self._startup_var = ctk.BooleanVar(value=bool(self._config["start_with_windows"]))
 
-        self._add_switch(c3, "Smart punctuation", "Proper periods, commas & capitalization", self._punct_var)
+        self._add_switch(c3, "Smart punctuation", "Capitalization, commas & periods", self._punct_var)
+        self._divider(c3)
         self._add_switch(c3, "Manglish mode", "Keep Malayalam words in English letters", self._manglish_var)
-        self._add_switch(c3, "Restore clipboard", "Keep what you copied before dictating", self._restore_var)
-        self._add_switch(c3, "Floating status pill", "Show subtle indicator while speaking", self._pill_var)
+        self._divider(c3)
+        self._add_switch(c3, "Restore clipboard", "Preserve copied text after pasting", self._restore_var)
+        self._divider(c3)
+        self._add_switch(c3, "Floating status pill", "Show compact overlay while speaking", self._pill_var)
+        self._divider(c3)
         self._add_switch(c3, "Start with Windows", "Launch silently in tray on boot", self._startup_var)
 
-        # Card 4: Custom dictionary
-        c4 = self._card(scroll)
+        # --- DICTIONARY ---
+        self._section_label(s, "Custom Dictionary", top_pad=12)
+        c4 = self._card(s)
         inner = ctk.CTkFrame(c4, fg_color="transparent")
-        inner.pack(fill="x", padx=14, pady=10)
-        ctk.CTkLabel(inner, text="Custom Words / Spelling", text_color=TEXT, font=("Segoe UI", 13)).pack(anchor="w")
+        inner.pack(fill="x", padx=14, pady=12)
         ctk.CTkLabel(
             inner,
-            text="Comma-separated names or terms to help Whisper spell them right",
+            text="Extra names, jargon, or slang (added on top of built-in Manglish words)",
             text_color=MUTED,
-            font=("Segoe UI", 11),
-        ).pack(anchor="w", pady=(0, 6))
+            font=(FONT_FAMILY, 11),
+        ).pack(anchor="w", pady=(0, 7))
         self._words_entry = ctk.CTkEntry(
             inner,
-            placeholder_text="e.g. Wispr, Kubernetes, RTX 4060",
-            fg_color=CARD_ALT,
+            placeholder_text="e.g. Justin, Wispr, Kubernetes, RTX 4060",
+            fg_color=CONTROL,
             border_color=BORDER,
             text_color=TEXT,
-            height=34,
-            corner_radius=8,
+            placeholder_text_color="#5C5C6C",
+            font=(FONT_FAMILY, 12),
+            height=36,
+            corner_radius=9,
         )
         self._words_entry.pack(fill="x")
         if self._config.get("custom_words"):
             self._words_entry.insert(0, self._config["custom_words"])
         self._words_entry.bind("<KeyRelease>", self._on_words_typed)
 
-    def _add_switch(
-        self,
-        parent: ctk.CTkFrame,
-        label: str,
-        sub: str,
-        var: ctk.BooleanVar,
-    ) -> None:
-        row = self._row(parent, label, sub)
+    def _add_switch(self, parent: ctk.CTkFrame, label: str, sub: str, var: ctk.BooleanVar) -> None:
+        row = self._row(parent, label, sub, pady=9)
         ctk.CTkSwitch(
             row,
             text="",
@@ -558,104 +763,126 @@ class FlowUI:
             switch_width=40,
             switch_height=22,
             progress_color=ACCENT,
-            fg_color="#2D2D38",
+            fg_color="#2A2A36",
             button_color="#FFFFFF",
-            button_hover_color="#E4E4E7",
+            button_hover_color="#E4E4EA",
             command=lambda: self._emit_change(reload_model=False),
         ).pack(side="right")
 
-    def _build_history_tab(self) -> None:
-        top = ctk.CTkFrame(self._history_tab, fg_color="transparent")
-        top.pack(fill="x", pady=(4, 8))
-        ctk.CTkLabel(top, text="Recent Dictations", text_color=TEXT, font=("Segoe UI Semibold", 13)).pack(side="left")
-        ctk.CTkButton(
-            top,
-            text="Clear",
-            width=64,
-            height=26,
-            fg_color=CARD_ALT,
-            hover_color="#2A2A35",
+    def _build_history_view(self) -> None:
+        bar = ctk.CTkFrame(self._history_view, fg_color="transparent")
+        bar.pack(fill="x", pady=(4, 8))
+
+        self._history_stats = ctk.CTkLabel(
+            bar,
+            text="",
             text_color=MUTED,
-            font=("Segoe UI", 11),
-            corner_radius=8,
+            font=(FONT_FAMILY, 11),
+        )
+        self._history_stats.pack(side="left", padx=2)
+
+        ctk.CTkButton(
+            bar,
+            text="Clear All",
+            width=72,
+            height=26,
+            fg_color=CONTROL,
+            hover_color=RED_SOFT,
+            border_color=BORDER,
+            border_width=1,
+            text_color=TEXT_SOFT,
+            font=(FONT_FAMILY, 11),
+            corner_radius=7,
             command=self._on_clear_history,
         ).pack(side="right")
 
-        self._history_scroll = ctk.CTkScrollableFrame(self._history_tab, fg_color="transparent")
+        self._history_scroll = ctk.CTkScrollableFrame(self._history_view, fg_color="transparent")
         self._history_scroll.pack(fill="both", expand=True)
         self._render_history()
+
+    def _copy_with_feedback(self, text: str, btn: ctk.CTkButton) -> None:
+        pyperclip.copy(text)
+        btn.configure(text="Copied ✓", fg_color=GREEN_SOFT, text_color=GREEN)
+        self.root.after(1200, lambda: btn.winfo_exists() and btn.configure(text="Copy", fg_color=CONTROL, text_color=TEXT))
 
     def _render_history(self) -> None:
         for child in self._history_scroll.winfo_children():
             child.destroy()
 
+        total_words = sum(len(item.get("text", "").split()) for item in self._history)
+        count = len(self._history)
+        self._history_stats.configure(
+            text=f"{count} dictation{'s' if count != 1 else ''} · {total_words} words" if count else "No dictations yet"
+        )
+
         if not self._history:
+            empty = self._card(self._history_scroll)
             ctk.CTkLabel(
-                self._history_scroll,
-                text="Your recent dictations will appear here.",
+                empty,
+                text="Hold your hotkey and speak.\nRecent transcripts will appear here.",
                 text_color=MUTED,
-                font=("Segoe UI", 12),
-            ).pack(pady=32)
+                font=(FONT_FAMILY, 12),
+                justify="center",
+            ).pack(pady=38)
             return
 
         for item in self._history:
             card = self._card(self._history_scroll)
             inner = ctk.CTkFrame(card, fg_color="transparent")
-            inner.pack(fill="x", padx=12, pady=10)
+            inner.pack(fill="x", padx=13, pady=11)
 
             top = ctk.CTkFrame(inner, fg_color="transparent")
             top.pack(fill="x")
-            ctk.CTkLabel(top, text=item.get("time", ""), text_color=MUTED, font=("Segoe UI", 10)).pack(side="left")
+            ctk.CTkLabel(
+                top,
+                text=item.get("time", ""),
+                text_color=MUTED,
+                fg_color=CONTROL,
+                corner_radius=6,
+                font=(FONT_FAMILY, 10),
+                padx=7,
+                pady=1,
+            ).pack(side="left")
+
             text = item.get("text", "")
-            ctk.CTkButton(
+            btn = ctk.CTkButton(
                 top,
                 text="Copy",
-                width=50,
-                height=22,
-                fg_color=CARD_ALT,
+                width=62,
+                height=23,
+                fg_color=CONTROL,
                 hover_color=ACCENT,
                 text_color=TEXT,
-                font=("Segoe UI", 10),
+                font=(FONT_FAMILY, 10, "bold"),
                 corner_radius=6,
-                command=lambda t=text: pyperclip.copy(t),
-            ).pack(side="right")
+            )
+            btn.configure(command=lambda t=text, b=btn: self._copy_with_feedback(t, b))
+            btn.pack(side="right")
 
             ctk.CTkLabel(
                 inner,
                 text=text,
                 text_color=TEXT,
-                font=("Segoe UI", 12),
+                font=(FONT_FAMILY, 12),
                 justify="left",
-                wraplength=360,
-            ).pack(anchor="w", pady=(4, 0))
+                wraplength=390,
+            ).pack(anchor="w", pady=(7, 0))
 
     # ------------------------------------------------------------------
-    # State helpers
+    # State updates & auto-save
     # ------------------------------------------------------------------
-    def _hotkey_hint_text(self) -> str:
-        hk = self._config.get("hotkey", "Alt + Caps Lock")
-        if hk == "Alt + Caps Lock":
-            return "Hold Alt + Caps Lock to speak  ·  Plain Caps Lock works normally"
-        if hk == "Caps Lock":
-            return "Hold Caps Lock to speak  ·  Shift + Caps Lock toggles normally"
-        return f"Hold {hk} anywhere to speak and paste"
-
     def _update_status_ui(self, state: str, device_label: Optional[str]) -> None:
         self._last_state = state
         if device_label is not None:
             self._last_device_label = device_label
             self._model_badge.configure(text=device_label)
 
-        titles = {
-            "loading": "Loading Whisper model...",
-            "ready": "Ready to dictate",
-            "recording": "Listening...",
-            "transcribing": "Transcribing...",
-            "error": "Check microphone or model",
-        }
-        self._status_canvas.itemconfig(self._status_dot, fill=STATUS_COLORS.get(state, GREEN))
-        self._status_title.configure(text=titles.get(state, "Ready"))
-        self._status_hint.configure(text=self._hotkey_hint_text())
+        dot_color, soft_color, title = STATUS_META.get(state, (GREEN, GREEN_SOFT, "Ready"))
+        self._status_canvas.itemconfig(self._status_halo, fill=soft_color)
+        self._status_canvas.itemconfig(self._status_dot, fill=dot_color)
+        self._status_title.configure(text=title)
+        self._hero_card.configure(border_color=dot_color if state in ("recording", "transcribing") else "#2B2B39")
+        self._render_hotkey_keycaps()
 
     def _on_words_typed(self, _event=None) -> None:
         if self._save_timer:
@@ -678,13 +905,13 @@ class FlowUI:
             "custom_words": self._words_entry.get().strip(),
         }
         self._config = new_cfg
-        self._status_hint.configure(text=self._hotkey_hint_text())
+        self._render_hotkey_keycaps()
         self._on_config_change(new_cfg, reload_model)
 
-        self._saved_label.configure(text="Saved ✓", text_color=GREEN)
+        self._saved_label.configure(text="✓  Saved", text_color=GREEN)
         if self._saved_label_timer:
             self.root.after_cancel(self._saved_label_timer)
         self._saved_label_timer = self.root.after(
             1800,
-            lambda: self._saved_label.configure(text="Settings auto-save across restarts", text_color=MUTED),
+            lambda: self._saved_label.configure(text="●  Auto-saved locally", text_color=MUTED),
         )
