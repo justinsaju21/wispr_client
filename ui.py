@@ -13,6 +13,7 @@ from typing import Any, Callable, Optional
 
 import customtkinter as ctk
 import pyperclip
+from PIL import Image, ImageDraw
 
 from config import (
     HOLD_DELAY_OPTIONS,
@@ -137,6 +138,108 @@ def _apply_no_activate(widget: tk.Toplevel) -> None:
             )
     except Exception:
         pass
+
+
+class _BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [
+        ("biSize", wintypes.DWORD),
+        ("biWidth", wintypes.LONG),
+        ("biHeight", wintypes.LONG),
+        ("biPlanes", wintypes.WORD),
+        ("biBitCount", wintypes.WORD),
+        ("biCompression", wintypes.DWORD),
+        ("biSizeImage", wintypes.DWORD),
+        ("biXPelsPerMeter", wintypes.LONG),
+        ("biYPelsPerMeter", wintypes.LONG),
+        ("biClrUsed", wintypes.DWORD),
+        ("biClrImportant", wintypes.DWORD),
+    ]
+
+
+class _BLENDFUNCTION(ctypes.Structure):
+    _fields_ = [
+        ("BlendOp", ctypes.c_byte),
+        ("BlendFlags", ctypes.c_byte),
+        ("SourceConstantAlpha", ctypes.c_byte),
+        ("AlphaFormat", ctypes.c_byte),
+    ]
+
+
+class _POINT(ctypes.Structure):
+    _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
+
+
+class _SIZE(ctypes.Structure):
+    _fields_ = [("cx", wintypes.LONG), ("cy", wintypes.LONG)]
+
+
+AC_SRC_OVER = 0x00
+AC_SRC_ALPHA = 0x01
+ULW_ALPHA = 0x02
+DIB_RGB_COLORS = 0
+
+
+def _update_layered_pil(hwnd: int, img: Image.Image, x: int, y: int) -> None:
+    """Blit a premultiplied-alpha PIL RGBA image onto a Win32 WS_EX_LAYERED window."""
+    if img.mode != "RGBA":
+        img = img.convert("RGBA")
+    w, h = img.size
+
+    # Convert RGBA -> premultiplied BGRA (required by UpdateLayeredWindow)
+    raw = bytearray(img.tobytes("raw", "BGRA"))
+    for i in range(0, len(raw), 4):
+        a = raw[i + 3]
+        if a < 255:
+            raw[i] = (raw[i] * a) // 255
+            raw[i + 1] = (raw[i + 1] * a) // 255
+            raw[i + 2] = (raw[i + 2] * a) // 255
+
+    user32 = ctypes.windll.user32
+    gdi32 = ctypes.windll.gdi32
+    hdc_screen = user32.GetDC(None)
+    hdc_mem = gdi32.CreateCompatibleDC(hdc_screen)
+
+    bmi = _BITMAPINFOHEADER()
+    bmi.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
+    bmi.biWidth = w
+    bmi.biHeight = -h  # top-down DIB
+    bmi.biPlanes = 1
+    bmi.biBitCount = 32
+    bmi.biCompression = 0
+
+    bits = ctypes.c_void_p()
+    hbmp = gdi32.CreateDIBSection(
+        hdc_mem, ctypes.byref(bmi), DIB_RGB_COLORS, ctypes.byref(bits), None, 0
+    )
+    if not hbmp:
+        gdi32.DeleteDC(hdc_mem)
+        user32.ReleaseDC(None, hdc_screen)
+        return
+
+    ctypes.memmove(bits, bytes(raw), len(raw))
+    old_bmp = gdi32.SelectObject(hdc_mem, hbmp)
+
+    pt_dst = _POINT(x, y)
+    pt_src = _POINT(0, 0)
+    size = _SIZE(w, h)
+    blend = _BLENDFUNCTION(AC_SRC_OVER, 0, 255, AC_SRC_ALPHA)
+
+    user32.UpdateLayeredWindow(
+        hwnd,
+        hdc_screen,
+        ctypes.byref(pt_dst),
+        ctypes.byref(size),
+        hdc_mem,
+        ctypes.byref(pt_src),
+        0,
+        ctypes.byref(blend),
+        ULW_ALPHA,
+    )
+
+    gdi32.SelectObject(hdc_mem, old_bmp)
+    gdi32.DeleteObject(hbmp)
+    gdi32.DeleteDC(hdc_mem)
+    user32.ReleaseDC(None, hdc_screen)
 
 
 def _draw_logo_mark(canvas: tk.Canvas) -> None:
@@ -300,141 +403,154 @@ class FlowUI:
                 self._hero_wave.coords(line_id, x, 13 - h / 2, x, 13 + h / 2)
                 self._hero_wave.itemconfig(line_id, fill="#343442")
 
-        # Floating horizontal Wispr-style capsule pill (10 vertical bars + 8-spoke spinner)
+        # Floating horizontal Wispr-style capsule pill (4x supersampled anti-aliased RGBA)
         if self._pill_visible:
             is_recording = self._pill_color == RED
             is_transcribing = self._pill_color == BLUE
             is_loading = self._pill_color == AMBER
 
-            # Smooth live mic level with fast attack & gentle decay
             target_lvl = self._audio_level if is_recording else 0.0
             alpha = 0.55 if target_lvl > self._pill_level_smooth else 0.22
             self._pill_level_smooth += alpha * (target_lvl - self._pill_level_smooth)
-            lvl = self._pill_level_smooth
 
-            # Teardrop base profile matching the capsule horizontally
-            profile = [0.42, 0.62, 0.84, 1.00, 0.88, 0.72, 0.56, 0.44, 0.34, 0.24]
-            cy = self._pill_h / 2.0
-            max_half_h = 11.0
-            for i, line_id in enumerate(self._pill_bars):
-                x = 22 + i * 6.5
-                if is_recording:
-                    wave = 0.65 + 0.35 * math.sin(t * 10.0 - i * 0.75)
-                    energy = 0.28 + 0.72 * min(1.0, lvl * 2.8)
-                    half_h = max(2.2, max_half_h * profile[i] * wave * energy)
-                    shade = int(125 + 125 * min(1.0, energy * profile[i]))
-                    color = f"#{shade:02x}{shade:02x}{min(255, shade + 6):02x}"
-                else:
-                    half_h = max(2.2, max_half_h * profile[i] * 0.55)
-                    color = "#3A3A42"
-                self._pill_canvas.coords(line_id, x, cy - half_h, x, cy + half_h)
-                self._pill_canvas.itemconfig(line_id, fill=color)
+            self._render_pill_frame(t, is_recording, is_transcribing, is_loading, self._pill_level_smooth)
 
-            # Right-side 8-spoke radial spinner
-            spin_cx, spin_cy = 99.0, cy
-            r_in, r_out = 3.2, 7.6
-            spin_phase = t * 9.0 if (is_transcribing or is_loading) else 0.0
-            for i, spoke_id in enumerate(self._pill_spokes):
-                angle = (i * math.pi / 4.0) + spin_phase
-                x0 = spin_cx + math.cos(angle) * r_in
-                y0 = spin_cy + math.sin(angle) * r_in
-                x1 = spin_cx + math.cos(angle) * r_out
-                y1 = spin_cy + math.sin(angle) * r_out
-                self._pill_canvas.coords(spoke_id, x0, y0, x1, y1)
-                if is_transcribing or is_loading:
-                    brightness = 0.3 + 0.7 * ((i % 8) / 7.0)
-                    base_c = (240, 240, 248) if is_transcribing else (234, 179, 8)
-                    sc = "#{:02x}{:02x}{:02x}".format(
-                        int(base_c[0] * brightness),
-                        int(base_c[1] * brightness),
-                        int(base_c[2] * brightness),
-                    )
-                    self._pill_canvas.itemconfig(spoke_id, fill=sc)
-                else:
-                    self._pill_canvas.itemconfig(spoke_id, fill="#222228")
-
-        self.root.after(45 if (self._last_state in ("recording", "transcribing") or self._pill_visible) else 250, self._animate_waveforms)
+        self.root.after(40 if (self._last_state in ("recording", "transcribing") or self._pill_visible) else 250, self._animate_waveforms)
 
     # ------------------------------------------------------------------
-    # Floating non-focus-stealing horizontal capsule pill (Wispr Flow style)
+    # Crisp 4x-supersampled horizontal capsule pill (per-pixel alpha)
     # ------------------------------------------------------------------
     def _build_pill(self) -> None:
         self._pill_color = RED
-        self._pill_w = 118
-        self._pill_h = 40
-        chroma = "#010101"
+        self._pill_w = 152
+        self._pill_h = 48
+        self._pill_scale = 3  # 3x supersampling + LANCZOS = ultra-crisp edges
+        self._pill_hwnd = 0
 
         pill = tk.Toplevel(self.root)
         self._pill = pill
         pill.overrideredirect(True)
         pill.attributes("-topmost", True)
-        pill.attributes("-transparentcolor", chroma)
-        pill.configure(bg=chroma)
-
-        c = tk.Canvas(
-            pill,
-            width=self._pill_w,
-            height=self._pill_h,
-            bg=chroma,
-            highlightthickness=0,
-            bd=0,
-        )
-        c.pack()
-        self._pill_canvas = c
-
-        # True rounded black horizontal capsule body (left circle + rect + right circle)
-        w, h = self._pill_w, self._pill_h
-        r = h / 2.0
-        cap_fill = "#070709"
-        cap_border = "#23232C"
-        c.create_oval(1, 1, h - 1, h - 1, fill=cap_fill, outline=cap_border, width=1)
-        c.create_oval(w - h + 1, 1, w - 1, h - 1, fill=cap_fill, outline=cap_border, width=1)
-        c.create_rectangle(r, 1, w - r, h - 1, fill=cap_fill, outline=cap_border, width=1)
-        # Clean inner fill to hide vertical seams between circles and rectangle
-        c.create_rectangle(r - 1, 2, w - r + 1, h - 2, fill=cap_fill, outline="")
-
-        # 10 vertical waveform bars arranged left-to-right
-        cy = h / 2.0
-        self._pill_bars = [
-            c.create_line(22 + i * 6.5, cy - 5, 22 + i * 6.5, cy + 5, fill="#9CA3AF", width=2.4, capstyle="round")
-            for i in range(10)
-        ]
-
-        # 8-spoke radial spinner on the right side of the capsule
-        self._pill_spokes = [
-            c.create_line(99, cy, 99, cy, fill="#26262E", width=2.0, capstyle="round")
-            for _ in range(8)
-        ]
+        pill.geometry(f"{self._pill_w}x{self._pill_h}+0+0")
+        pill.configure(bg="#000000")
 
         _apply_no_activate(pill)
-        self._position_pill()
+        pill.update_idletasks()
+        self._pill_hwnd = ctypes.windll.user32.GetParent(pill.winfo_id()) or pill.winfo_id()
+        # Ensure WS_EX_LAYERED is present on the exact hwnd UpdateLayeredWindow targets
+        ex_style = ctypes.windll.user32.GetWindowLongW(self._pill_hwnd, GWL_EXSTYLE)
+        ctypes.windll.user32.SetWindowLongW(
+            self._pill_hwnd,
+            GWL_EXSTYLE,
+            ex_style | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+        )
         pill.withdraw()
+
+    def _pill_coords(self) -> tuple[int, int]:
+        left, top, right, bottom = _get_active_work_area()
+        x = left + (right - left - self._pill_w) // 2
+        y = bottom - self._pill_h - 22
+        return x, y
+
+    def _render_pill_frame(
+        self,
+        t: float,
+        is_recording: bool,
+        is_transcribing: bool,
+        is_loading: bool,
+        lvl: float,
+    ) -> None:
+        s = self._pill_scale
+        w, h = self._pill_w * s, self._pill_h * s
+        img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+
+        pad = 2 * s
+        # Subtle outer rim + deep obsidian capsule fill
+        draw.rounded_rectangle(
+            [pad, pad, w - pad, h - pad],
+            radius=(h - 2 * pad) // 2,
+            fill=(10, 10, 14, 246),
+            outline=(255, 255, 255, 42),
+            width=max(1, s),
+        )
+
+        # 10 crisp vertical waveform bars (teardrop profile)
+        profile = [0.40, 0.62, 0.85, 1.00, 0.90, 0.74, 0.58, 0.45, 0.34, 0.25]
+        cy = h / 2.0
+        bar_w = max(2, int(2.6 * s))
+        bar_gap = 8.4 * s
+        start_x = 24.0 * s
+        max_half_h = 12.0 * s
+
+        for i in range(10):
+            cx = start_x + i * bar_gap
+            if is_recording:
+                wave = 0.62 + 0.38 * math.sin(t * 10.5 - i * 0.72)
+                energy = 0.34 + 0.66 * min(1.0, lvl * 3.0)
+                half_h = max(2.2 * s, max_half_h * profile[i] * wave * energy)
+                v = int(170 + 85 * min(1.0, energy * (0.4 + 0.6 * profile[i])))
+                color = (v, v, min(255, v + 5), 255)
+            else:
+                half_h = max(2.2 * s, max_half_h * profile[i] * 0.52)
+                color = (92, 92, 104, 210)
+            draw.rounded_rectangle(
+                [cx - bar_w / 2, cy - half_h, cx + bar_w / 2, cy + half_h],
+                radius=bar_w / 2,
+                fill=color,
+            )
+
+        # Crisp 8-spoke radial spinner on the right
+        spin_cx = (self._pill_w - 24) * s
+        spin_cy = cy
+        r_in = 3.8 * s
+        r_out = 8.6 * s
+        spoke_w = max(2, int(2.1 * s))
+        spin_phase = int(t * 10.0) % 8 if (is_transcribing or is_loading) else -1
+
+        for i in range(8):
+            angle = i * (math.pi / 4.0)
+            x0 = spin_cx + math.cos(angle) * r_in
+            y0 = spin_cy + math.sin(angle) * r_in
+            x1 = spin_cx + math.cos(angle) * r_out
+            y1 = spin_cy + math.sin(angle) * r_out
+            if spin_phase >= 0:
+                dist = (i - spin_phase) % 8
+                alpha_val = int(75 + 180 * ((7 - dist) / 7.0))
+                if is_loading:
+                    sc = (234, 179, 8, alpha_val)
+                else:
+                    sc = (244, 244, 250, alpha_val)
+            else:
+                sc = (78, 78, 90, 140)
+            draw.line([x0, y0, x1, y1], fill=sc, width=spoke_w)
+            # Round end caps
+            rr = spoke_w / 2.0
+            draw.ellipse([x0 - rr, y0 - rr, x0 + rr, y0 + rr], fill=sc)
+            draw.ellipse([x1 - rr, y1 - rr, x1 + rr, y1 + rr], fill=sc)
+
+        final = img.resize((self._pill_w, self._pill_h), Image.Resampling.LANCZOS)
+        px, py = self._pill_coords()
+        _update_layered_pil(self._pill_hwnd, final, px, py)
 
     def _pill_show_ui(self, text: str, color: str) -> None:
         self._pill_color = color
         self._pill_visible = True
-        self._pill.update_idletasks()
-        self._position_pill()
+        self._render_pill_frame(
+            time.monotonic(),
+            color == RED,
+            color == BLUE,
+            color == AMBER,
+            self._pill_level_smooth,
+        )
         self._pill.deiconify()
         self._pill.lift()
 
     def _position_pill(self) -> None:
-        self._pill.update_idletasks()
-        user32 = ctypes.windll.user32
-        hwnd = user32.GetParent(self._pill.winfo_id()) or self._pill.winfo_id()
-
-        rect = _RECT()
-        if user32.GetWindowRect(hwnd, ctypes.byref(rect)) and (rect.right - rect.left) > 0:
-            w = rect.right - rect.left
-            h = rect.bottom - rect.top
-        else:
-            w = self._pill.winfo_reqwidth()
-            h = self._pill.winfo_reqheight()
-
-        left, top, right, bottom = _get_active_work_area()
-        x = left + (right - left - w) // 2
-        y = bottom - h - 22
-        user32.SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE)
+        px, py = self._pill_coords()
+        ctypes.windll.user32.SetWindowPos(
+            self._pill_hwnd, HWND_TOPMOST, px, py, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE
+        )
 
     # ------------------------------------------------------------------
     # Main Window Layout
