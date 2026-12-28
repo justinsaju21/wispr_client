@@ -67,6 +67,7 @@ from config import (
     save_history,
     set_startup_enabled,
 )
+from manglish import MANGLISH_PROMPT, transliterate_malayalam
 from ui import AMBER, BLUE, GREEN, RED, FlowUI
 
 # ---------------------------------------------------------------------------
@@ -360,6 +361,8 @@ class WhisperFlowApp:
         parts: list[str] = []
         if self.config.get("smart_punctuation", True):
             parts.append(BASE_PUNCT_PROMPT)
+        if self.config.get("manglish_mode", True):
+            parts.append(MANGLISH_PROMPT)
         custom = str(self.config.get("custom_words", "")).strip()
         if custom:
             parts.append(f"Vocabulary: {custom}.")
@@ -552,6 +555,8 @@ class WhisperFlowApp:
                 initial_prompt=self._build_initial_prompt(),
             )
             text = " ".join(seg.text.strip() for seg in segments).strip()
+            if self.config.get("manglish_mode", True) and text:
+                text = transliterate_malayalam(text)
             elapsed_ms = int((time.monotonic() - t0) * 1000)
 
             if not text or (duration < 1.0 and text.lower() in HALLUCINATION_PHRASES):

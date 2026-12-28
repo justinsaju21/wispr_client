@@ -506,11 +506,13 @@ class FlowUI:
         # Card 3: Toggles
         c3 = self._card(scroll)
         self._punct_var = ctk.BooleanVar(value=bool(self._config["smart_punctuation"]))
+        self._manglish_var = ctk.BooleanVar(value=bool(self._config.get("manglish_mode", True)))
         self._restore_var = ctk.BooleanVar(value=bool(self._config["restore_clipboard"]))
         self._pill_var = ctk.BooleanVar(value=bool(self._config["show_pill"]))
         self._startup_var = ctk.BooleanVar(value=bool(self._config["start_with_windows"]))
 
         self._add_switch(c3, "Smart punctuation", "Proper periods, commas & capitalization", self._punct_var)
+        self._add_switch(c3, "Manglish mode", "Keep Malayalam words in English letters", self._manglish_var)
         self._add_switch(c3, "Restore clipboard", "Keep what you copied before dictating", self._restore_var)
         self._add_switch(c3, "Floating status pill", "Show subtle indicator while speaking", self._pill_var)
         self._add_switch(c3, "Start with Windows", "Launch silently in tray on boot", self._startup_var)
@@ -669,6 +671,7 @@ class FlowUI:
             "language": self._lang_var.get(),
             "microphone": self._mic_var.get(),
             "smart_punctuation": bool(self._punct_var.get()),
+            "manglish_mode": bool(self._manglish_var.get()),
             "restore_clipboard": bool(self._restore_var.get()),
             "show_pill": bool(self._pill_var.get()),
             "start_with_windows": bool(self._startup_var.get()),
