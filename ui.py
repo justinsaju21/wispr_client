@@ -123,8 +123,14 @@ def _set_crisp_window_icon(window: tk.Wm, ico_path: Path) -> None:
         h_small = u32.LoadImageW(None, str(ico_path), IMAGE_ICON, 32, 32, LR_LOADFROMFILE)
         if h_big:
             u32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, h_big)
+            if hasattr(u32, "SetClassLongPtrW"):
+                u32.SetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+                u32.SetClassLongPtrW.restype = ctypes.c_size_t
+                u32.SetClassLongPtrW(hwnd, -14, h_big)  # GCLP_HICON
         if h_small:
             u32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, h_small)
+            if hasattr(u32, "SetClassLongPtrW"):
+                u32.SetClassLongPtrW(hwnd, -34, h_small)  # GCLP_HICONSM
     except Exception:
         pass
 
@@ -392,7 +398,8 @@ class FlowUI:
                 pass
         if LOGO_ICO.exists():
             _set_crisp_window_icon(self.root, LOGO_ICO)
-            self.root.after(250, lambda: _set_crisp_window_icon(self.root, LOGO_ICO))
+            self.root.after(350, lambda: _set_crisp_window_icon(self.root, LOGO_ICO))
+            self.root.after(900, lambda: _set_crisp_window_icon(self.root, LOGO_ICO))
         _enable_dark_titlebar(self.root)
 
         self._build_pill()
@@ -461,6 +468,8 @@ class FlowUI:
                     self.root.lift()
                     self.root.focus_force()
                     _enable_dark_titlebar(self.root)
+                    if LOGO_ICO.exists():
+                        _set_crisp_window_icon(self.root, LOGO_ICO)
                 elif cmd == "history":
                     self._history = payload
                     self._update_tab_labels()
