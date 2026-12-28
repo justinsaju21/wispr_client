@@ -182,9 +182,54 @@ AC_SRC_OVER = 0x00
 AC_SRC_ALPHA = 0x01
 ULW_ALPHA = 0x02
 DIB_RGB_COLORS = 0
+SW_SHOWNOACTIVATE = 4
+SW_HIDE = 0
+
+_u32 = ctypes.windll.user32
+_g32 = ctypes.windll.gdi32
+_u32.GetDC.argtypes = [wintypes.HWND]
+_u32.GetDC.restype = wintypes.HDC
+_u32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+_u32.ReleaseDC.restype = ctypes.c_int
+_u32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+_u32.ShowWindow.restype = wintypes.BOOL
+_u32.SetWindowPos.argtypes = [
+    wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT
+]
+_u32.SetWindowPos.restype = wintypes.BOOL
+WS_POPUP = 0x80000000
+_u32.CreateWindowExW.argtypes = [
+    wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+    wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID,
+]
+_u32.CreateWindowExW.restype = wintypes.HWND
+_u32.DestroyWindow.argtypes = [wintypes.HWND]
+_u32.DestroyWindow.restype = wintypes.BOOL
+_k32 = ctypes.windll.kernel32
+_k32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+_k32.GetModuleHandleW.restype = wintypes.HMODULE
+_u32.UpdateLayeredWindow.argtypes = [
+    wintypes.HWND, wintypes.HDC, ctypes.POINTER(_POINT), ctypes.POINTER(_SIZE),
+    wintypes.HDC, ctypes.POINTER(_POINT), wintypes.COLORREF, ctypes.POINTER(_BLENDFUNCTION), wintypes.DWORD
+]
+_u32.UpdateLayeredWindow.restype = wintypes.BOOL
+_g32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+_g32.CreateCompatibleDC.restype = wintypes.HDC
+_g32.DeleteDC.argtypes = [wintypes.HDC]
+_g32.DeleteDC.restype = wintypes.BOOL
+_g32.CreateDIBSection.argtypes = [
+    wintypes.HDC, ctypes.POINTER(_BITMAPINFOHEADER), wintypes.UINT,
+    ctypes.POINTER(ctypes.c_void_p), wintypes.HANDLE, wintypes.DWORD
+]
+_g32.CreateDIBSection.restype = wintypes.HBITMAP
+_g32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+_g32.SelectObject.restype = wintypes.HGDIOBJ
+_g32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+_g32.DeleteObject.restype = wintypes.BOOL
 
 
-def _update_layered_pil(hwnd: int, img: Image.Image, x: int, y: int) -> None:
+def _update_layered_pil(hwnd: int, img: Image.Image, x: int, y: int) -> bool:
     """Blit a premultiplied-alpha PIL RGBA image onto a Win32 WS_EX_LAYERED window."""
     if img.mode != "RGBA":
         img = img.convert("RGBA")
@@ -199,10 +244,8 @@ def _update_layered_pil(hwnd: int, img: Image.Image, x: int, y: int) -> None:
             raw[i + 1] = (raw[i + 1] * a) // 255
             raw[i + 2] = (raw[i + 2] * a) // 255
 
-    user32 = ctypes.windll.user32
-    gdi32 = ctypes.windll.gdi32
-    hdc_screen = user32.GetDC(None)
-    hdc_mem = gdi32.CreateCompatibleDC(hdc_screen)
+    hdc_screen = _u32.GetDC(None)
+    hdc_mem = _g32.CreateCompatibleDC(hdc_screen)
 
     bmi = _BITMAPINFOHEADER()
     bmi.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
@@ -213,23 +256,23 @@ def _update_layered_pil(hwnd: int, img: Image.Image, x: int, y: int) -> None:
     bmi.biCompression = 0
 
     bits = ctypes.c_void_p()
-    hbmp = gdi32.CreateDIBSection(
+    hbmp = _g32.CreateDIBSection(
         hdc_mem, ctypes.byref(bmi), DIB_RGB_COLORS, ctypes.byref(bits), None, 0
     )
     if not hbmp:
-        gdi32.DeleteDC(hdc_mem)
-        user32.ReleaseDC(None, hdc_screen)
-        return
+        _g32.DeleteDC(hdc_mem)
+        _u32.ReleaseDC(None, hdc_screen)
+        return False
 
     ctypes.memmove(bits, bytes(raw), len(raw))
-    old_bmp = gdi32.SelectObject(hdc_mem, hbmp)
+    old_bmp = _g32.SelectObject(hdc_mem, hbmp)
 
     pt_dst = _POINT(x, y)
     pt_src = _POINT(0, 0)
     size = _SIZE(w, h)
     blend = _BLENDFUNCTION(AC_SRC_OVER, 0, 255, AC_SRC_ALPHA)
 
-    user32.UpdateLayeredWindow(
+    ok = bool(_u32.UpdateLayeredWindow(
         hwnd,
         hdc_screen,
         ctypes.byref(pt_dst),
@@ -239,12 +282,13 @@ def _update_layered_pil(hwnd: int, img: Image.Image, x: int, y: int) -> None:
         0,
         ctypes.byref(blend),
         ULW_ALPHA,
-    )
+    ))
 
-    gdi32.SelectObject(hdc_mem, old_bmp)
-    gdi32.DeleteObject(hbmp)
-    gdi32.DeleteDC(hdc_mem)
-    user32.ReleaseDC(None, hdc_screen)
+    _g32.SelectObject(hdc_mem, old_bmp)
+    _g32.DeleteObject(hbmp)
+    _g32.DeleteDC(hdc_mem)
+    _u32.ReleaseDC(None, hdc_screen)
+    return ok
 
 
 def _draw_logo_mark(canvas: tk.Canvas) -> None:
@@ -373,7 +417,7 @@ class FlowUI:
                     self._pill_show_ui(text, color)
                 elif cmd == "pill_hide":
                     self._pill_visible = False
-                    self._pill.withdraw()
+                    _u32.ShowWindow(self._pill_hwnd, SW_HIDE)
                 elif cmd == "win_show":
                     self.root.deiconify()
                     self.root.lift()
@@ -387,6 +431,9 @@ class FlowUI:
                     self._stats = payload
                     self._render_insights()
                 elif cmd == "quit":
+                    if self._pill_hwnd:
+                        _u32.DestroyWindow(self._pill_hwnd)
+                        self._pill_hwnd = 0
                     self.root.destroy()
                     return
         except queue.Empty:
@@ -435,26 +482,23 @@ class FlowUI:
         self._pill_w = 152
         self._pill_h = 48
         self._pill_scale = 3  # 3x supersampling + LANCZOS = ultra-crisp edges
-        self._pill_hwnd = 0
-
-        pill = tk.Toplevel(self.root)
-        self._pill = pill
-        pill.overrideredirect(True)
-        pill.attributes("-topmost", True)
-        pill.geometry(f"{self._pill_w}x{self._pill_h}+0+0")
-        pill.configure(bg="#000000")
-
-        _apply_no_activate(pill)
-        pill.update_idletasks()
-        self._pill_hwnd = ctypes.windll.user32.GetParent(pill.winfo_id()) or pill.winfo_id()
-        # Ensure WS_EX_LAYERED is present on the exact hwnd UpdateLayeredWindow targets
-        ex_style = ctypes.windll.user32.GetWindowLongW(self._pill_hwnd, GWL_EXSTYLE)
-        ctypes.windll.user32.SetWindowLongW(
-            self._pill_hwnd,
-            GWL_EXSTYLE,
-            ex_style | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+        hmod = _k32.GetModuleHandleW(None)
+        ex_style = WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST
+        self._pill_hwnd = _u32.CreateWindowExW(
+            ex_style,
+            "STATIC",
+            "",
+            WS_POPUP,
+            0,
+            0,
+            self._pill_w,
+            self._pill_h,
+            None,
+            None,
+            hmod,
+            None,
         )
-        pill.withdraw()
+        _u32.ShowWindow(self._pill_hwnd, SW_HIDE)
 
     def _pill_coords(self) -> tuple[int, int]:
         left, top, right, bottom = _get_active_work_area()
@@ -553,12 +597,13 @@ class FlowUI:
             color == AMBER,
             self._pill_level_smooth,
         )
-        self._pill.deiconify()
-        self._pill.lift()
+        _u32.ShowWindow(self._pill_hwnd, SW_SHOWNOACTIVATE)
+        px, py = self._pill_coords()
+        _u32.SetWindowPos(self._pill_hwnd, HWND_TOPMOST, px, py, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE)
 
     def _position_pill(self) -> None:
         px, py = self._pill_coords()
-        ctypes.windll.user32.SetWindowPos(
+        _u32.SetWindowPos(
             self._pill_hwnd, HWND_TOPMOST, px, py, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE
         )
 
