@@ -1,4 +1,4 @@
-"""Studio-grade dark-mode UI for Whisper Flow (inspired by Wispr Flow / Linear)."""
+"""Minimal dark-mode UI for Echo Client."""
 
 from __future__ import annotations
 
@@ -301,7 +301,7 @@ class FlowUI:
         ctk.set_default_color_theme("dark-blue")
 
         self.root = ctk.CTk()
-        self.root.title("Whisper Flow")
+        self.root.title("Echo Client")
         self.root.geometry("486x706")
         self.root.minsize(452, 620)
         self.root.configure(fg_color=BG)
@@ -631,7 +631,7 @@ class FlowUI:
         title_col.pack(side="left")
         title_row = ctk.CTkFrame(title_col, fg_color="transparent")
         title_row.pack(anchor="w")
-        ctk.CTkLabel(title_row, text="Whisper Flow", text_color=TEXT, font=(FONT_FAMILY, 18, "bold")).pack(side="left")
+        ctk.CTkLabel(title_row, text="Echo Client", text_color=TEXT, font=(FONT_FAMILY, 18, "bold")).pack(side="left")
         ctk.CTkLabel(
             title_row,
             text="LOCAL",
@@ -1234,7 +1234,7 @@ class FlowUI:
         secs = int(total_sec % 60)
         dur_str = f"{mins}m {secs}s" if mins else f"{secs}s"
 
-        r1 = self._row(strip, "Current Streak", "Consecutive days using Whisper Flow", pady=9)
+        r1 = self._row(strip, "Current Streak", "Consecutive days using Echo Client", pady=9)
         ctk.CTkLabel(
             r1,
             text=f"{streak} day{'s' if streak != 1 else ''}",

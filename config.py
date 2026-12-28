@@ -1,4 +1,4 @@
-"""Persistent configuration and Windows startup helper for Whisper Flow."""
+"""Persistent configuration and Windows startup helper for Echo Client."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ CONFIG_PATH = APP_DIR / "config.json"
 HISTORY_PATH = APP_DIR / "history.json"
 STATS_PATH = APP_DIR / "stats.json"
 RUN_KEY_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
-RUN_VALUE_NAME = "WhisperFlowLocal"
+RUN_VALUE_NAME = "EchoClient"
 
 HOTKEY_MAP: dict[str, int] = {
     "Alt + Caps Lock": 0x14,  # Alt + VK_CAPITAL (plain Caps Lock stays normal)

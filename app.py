@@ -1,5 +1,5 @@
 """
-Whisper Flow - Local offline voice dictation with a Wispr Flow-inspired UI.
+Echo Client - Local offline voice dictation with a clean dark-mode UI.
 
 - Hold Caps Lock (or your chosen hotkey) anywhere to speak.
 - Release to transcribe locally with faster-whisper and paste into the active box.
@@ -316,7 +316,7 @@ def _make_tray_icon(color: str) -> Image.Image:
 # ---------------------------------------------------------------------------
 # Main application
 # ---------------------------------------------------------------------------
-class WhisperFlowApp:
+class EchoClientApp:
     def __init__(self, start_minimized: bool = False) -> None:
         self.config: dict[str, Any] = load_config()
         self.history: list[dict[str, str]] = load_history()
@@ -419,14 +419,14 @@ class WhisperFlowApp:
             }
             hk = self.config.get("hotkey", "Caps Lock")
             titles = {
-                "loading": "Whisper Flow (Loading model...)",
-                "ready": f"Whisper Flow ({self.device_label}) - Hold {hk}",
-                "recording": "Whisper Flow - Listening...",
-                "transcribing": "Whisper Flow - Transcribing...",
-                "error": "Whisper Flow - Error",
+                "loading": "Echo Client (Loading model...)",
+                "ready": f"Echo Client ({self.device_label}) - Hold {hk}",
+                "recording": "Echo Client - Listening...",
+                "transcribing": "Echo Client - Transcribing...",
+                "error": "Echo Client - Error",
             }
             self.tray.icon = _make_tray_icon(colors.get(state, GREEN))
-            self.tray.title = titles.get(state, "Whisper Flow")
+            self.tray.title = titles.get(state, "Echo Client")
 
     def _pill_show(self, text: str, color: str) -> None:
         if self.config.get("show_pill", True):
@@ -716,7 +716,7 @@ class WhisperFlowApp:
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Quit", self.quit),
         )
-        self.tray = pystray.Icon("whisper_flow", _make_tray_icon(AMBER), "Whisper Flow (Loading...)", menu)
+        self.tray = pystray.Icon("echo_client", _make_tray_icon(AMBER), "Echo Client (Loading...)", menu)
 
         threading.Thread(target=self.tray.run, daemon=True).start()
         threading.Thread(target=self._audio_worker, daemon=True).start()
@@ -731,9 +731,9 @@ class WhisperFlowApp:
 
 if __name__ == "__main__":
     try:
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("WhisperFlow.Local")
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("EchoClient.Local")
     except Exception:
         pass
     minimized = "--minimized" in sys.argv
-    app = WhisperFlowApp(start_minimized=minimized)
+    app = EchoClientApp(start_minimized=minimized)
     app.run()

@@ -1,10 +1,10 @@
-# Whisper Flow (Local)
+# Echo Client
 
-Simple, offline, Wispr Flow-style dictation for Windows powered by `faster-whisper` with a minimal dark-mode settings app.
+Simple, offline voice dictation for Windows powered by `faster-whisper` with a minimal monochrome dark-mode UI.
 
 ## Usage
 1. Double-click **`start.bat`**.
-2. Configure anything in the **Whisper Flow** window (everything auto-saves to `config.json` and stays default after restart).
+2. Configure anything in the **Echo Client** window (everything auto-saves to `config.json` and stays default after restart).
 3. Click `X` or **Hide to Tray** to keep it running quietly in the background.
 4. Click into any text box, **hold `Caps Lock`** (or your chosen hotkey), speak, and **release** to paste punctuated text.
 
