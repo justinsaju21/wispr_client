@@ -99,6 +99,36 @@ class _MONITORINFO(ctypes.Structure):
     ]
 
 
+def _set_crisp_window_icon(window: tk.Wm, ico_path: Path) -> None:
+    """Set sharp native Win32 ICON_BIG (256px) and ICON_SMALL (32px) from .ico."""
+    try:
+        window.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(window.winfo_id()) or window.winfo_id()
+        IMAGE_ICON = 1
+        LR_LOADFROMFILE = 0x0010
+        WM_SETICON = 0x0080
+        ICON_SMALL = 0
+        ICON_BIG = 1
+
+        u32 = ctypes.windll.user32
+        u32.LoadImageW.argtypes = [
+            wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
+            ctypes.c_int, ctypes.c_int, wintypes.UINT,
+        ]
+        u32.LoadImageW.restype = wintypes.HANDLE
+        u32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        u32.SendMessageW.restype = ctypes.c_ssize_t
+
+        h_big = u32.LoadImageW(None, str(ico_path), IMAGE_ICON, 256, 256, LR_LOADFROMFILE)
+        h_small = u32.LoadImageW(None, str(ico_path), IMAGE_ICON, 32, 32, LR_LOADFROMFILE)
+        if h_big:
+            u32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, h_big)
+        if h_small:
+            u32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, h_small)
+    except Exception:
+        pass
+
+
 def _enable_dark_titlebar(window: tk.Wm) -> None:
     """Apply native Windows 11 dark titlebar matching our #0A0A0D canvas."""
     try:
@@ -361,10 +391,8 @@ class FlowUI:
             except Exception:
                 pass
         if LOGO_ICO.exists():
-            try:
-                self.root.iconbitmap(str(LOGO_ICO))
-            except Exception:
-                pass
+            _set_crisp_window_icon(self.root, LOGO_ICO)
+            self.root.after(250, lambda: _set_crisp_window_icon(self.root, LOGO_ICO))
         _enable_dark_titlebar(self.root)
 
         self._build_pill()
