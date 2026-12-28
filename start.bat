@@ -1,9 +1,8 @@
 @echo off
-title Whisper Flow - Hold Caps Lock to Dictate
 cd /d "%~dp0"
-if not exist ".venv\Scripts\python.exe" (
+if not exist ".venv\Scripts\pythonw.exe" (
     echo Virtual environment not found. Please run setup first.
     pause
     exit /b 1
 )
-".venv\Scripts\python.exe" app.py
+start "" ".venv\Scripts\pythonw.exe" app.py
