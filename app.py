@@ -115,6 +115,7 @@ VK_MENU = 0x12
 VK_LMENU = 0xA4
 VK_RMENU = 0xA5
 VK_V = 0x56
+VK_MENU_MASK = 0xE8  # Unassigned key used to suppress Alt menu-bar / Chrome ⋮ focus
 
 INPUT_KEYBOARD = 1
 KEYEVENTF_KEYUP = 0x0002
@@ -205,6 +206,15 @@ def _is_modifier_held() -> bool:
 
 def _is_alt_held() -> bool:
     return bool(user32.GetAsyncKeyState(VK_MENU) & 0x8000)
+
+
+def _mask_alt_menu() -> None:
+    """Send an unassigned key tap so releasing Alt won't focus Chrome's ⋮ menu."""
+    events = (INPUT * 2)(
+        INPUT(type=INPUT_KEYBOARD, u=_INPUT_UNION(ki=KEYBDINPUT(wVk=VK_MENU_MASK, wScan=0, dwFlags=0, time=0, dwExtraInfo=0))),
+        INPUT(type=INPUT_KEYBOARD, u=_INPUT_UNION(ki=KEYBDINPUT(wVk=VK_MENU_MASK, wScan=0, dwFlags=KEYEVENTF_KEYUP, time=0, dwExtraInfo=0))),
+    )
+    user32.SendInput(2, events, ctypes.sizeof(INPUT))
 
 
 def _send_ctrl_v() -> None:
@@ -600,6 +610,7 @@ class WhisperFlowApp:
                         if is_down:
                             if not self._key_held:
                                 self._key_held = True
+                                _mask_alt_menu()
                                 self._cmd_queue.put_nowait("start")
                             return 1
                         if is_up:
