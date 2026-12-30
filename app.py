@@ -541,6 +541,7 @@ class EchoClientApp:
         self._target_vk = HOTKEY_MAP.get(self.config.get("hotkey", "Alt + Caps Lock"), VK_CAPITAL)
         self._recording = False
         self._key_held = False
+        self._alt_down = False
         self._busy = False
         self._delay_timer: Optional[threading.Timer] = None
         self._delay_lock = threading.Lock()
@@ -916,13 +917,25 @@ class EchoClientApp:
                 is_up = w_param in (WM_KEYUP, WM_SYSKEYUP)
 
                 if hotkey_name == "Alt + Caps Lock":
-                    # Stop recording if either Alt or Caps Lock is released
-                    if self._key_held and is_up and kb.vkCode in (VK_CAPITAL, VK_MENU, VK_LMENU, VK_RMENU):
+                    # Track Alt state directly inside the hook so simultaneous 2.4GHz HID packets never race
+                    if kb.vkCode in (VK_MENU, VK_LMENU, VK_RMENU):
+                        if is_down:
+                            self._alt_down = True
+                        elif is_up:
+                            self._alt_down = False
+                            if self._key_held:
+                                self._key_held = False
+                                self._cmd_queue.put_nowait("stop")
+                        return user32.CallNextHookEx(self._hook_handle, n_code, w_param, l_param)
+
+                    # Stop recording if Caps Lock is released
+                    if self._key_held and is_up and kb.vkCode == VK_CAPITAL:
                         self._key_held = False
                         self._cmd_queue.put_nowait("stop")
-                        return 1 if kb.vkCode == VK_CAPITAL else user32.CallNextHookEx(self._hook_handle, n_code, w_param, l_param)
-                    # Only intercept Caps Lock when Alt is held down (plain Caps Lock stays normal!)
-                    if kb.vkCode == VK_CAPITAL and _is_alt_held():
+                        return 1
+
+                    # Intercept Caps Lock when Alt is down (via hook tracking OR async state)
+                    if kb.vkCode == VK_CAPITAL and (self._alt_down or _is_alt_held()):
                         if is_down:
                             if not self._key_held:
                                 self._key_held = True
