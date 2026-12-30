@@ -1023,11 +1023,37 @@ class EchoClientApp:
             self.quit()
 
 
+def _acquire_single_instance() -> Optional[int]:
+    """Ensure only one Echo Client instance runs; if already running, bring it to front."""
+    ERROR_ALREADY_EXISTS = 183
+    SW_RESTORE = 9
+    kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel32.CreateMutexW.restype = wintypes.HANDLE
+    user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user32.FindWindowW.restype = wintypes.HWND
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.ShowWindow.restype = wintypes.BOOL
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    user32.SetForegroundWindow.restype = wintypes.BOOL
+
+    handle = kernel32.CreateMutexW(None, False, "Local\\EchoClient_SingleInstance")
+    if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
+        hwnd = user32.FindWindowW(None, "Echo Client")
+        if hwnd:
+            user32.ShowWindow(hwnd, SW_RESTORE)
+            user32.SetForegroundWindow(hwnd)
+        return None
+    return handle
+
+
 if __name__ == "__main__":
     try:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("EchoClient.Local")
     except Exception:
         pass
+    _mutex = _acquire_single_instance()
+    if _mutex is None:
+        sys.exit(0)
     minimized = "--minimized" in sys.argv
     app = EchoClientApp(start_minimized=minimized)
     app.run()
