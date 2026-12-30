@@ -63,6 +63,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "microphone": "Default",
     "smart_punctuation": True,
     "manglish_mode": True,
+    "tap_to_toggle": True,
     "restore_clipboard": True,
     "show_pill": True,
     "live_preview": True,

@@ -1225,6 +1225,7 @@ class FlowUI:
 
         self._punct_var = ctk.BooleanVar(value=bool(self._config["smart_punctuation"]))
         self._manglish_var = ctk.BooleanVar(value=bool(self._config.get("manglish_mode", True)))
+        self._toggle_var = ctk.BooleanVar(value=bool(self._config.get("tap_to_toggle", True)))
         self._restore_var = ctk.BooleanVar(value=bool(self._config["restore_clipboard"]))
         self._pill_var = ctk.BooleanVar(value=bool(self._config["show_pill"]))
         self._preview_var = ctk.BooleanVar(value=bool(self._config.get("live_preview", True)))
@@ -1232,6 +1233,8 @@ class FlowUI:
         self._sound_var = ctk.BooleanVar(value=bool(self._config.get("sound_effects", True)))
         self._startup_var = ctk.BooleanVar(value=bool(self._config["start_with_windows"]))
 
+        self._add_switch(c3, "Tap to toggle", "Quick tap starts/stops (great for 2.4GHz mouse)", self._toggle_var)
+        self._divider(c3)
         self._add_switch(c3, "Smart punctuation", "Capitalization, commas & periods", self._punct_var)
         self._divider(c3)
         self._add_switch(c3, "Manglish mode", "Keep Malayalam words in English letters", self._manglish_var)
@@ -1747,6 +1750,7 @@ class FlowUI:
             "microphone": self._mic_var.get(),
             "smart_punctuation": bool(self._punct_var.get()),
             "manglish_mode": bool(self._manglish_var.get()),
+            "tap_to_toggle": bool(self._toggle_var.get()),
             "restore_clipboard": bool(self._restore_var.get()),
             "show_pill": bool(self._pill_var.get()),
             "live_preview": bool(self._preview_var.get()),

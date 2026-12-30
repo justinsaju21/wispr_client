@@ -542,6 +542,8 @@ class EchoClientApp:
         self._recording = False
         self._key_held = False
         self._alt_down = False
+        self._press_time = 0.0
+        self._toggle_latched = False
         self._busy = False
         self._delay_timer: Optional[threading.Timer] = None
         self._delay_lock = threading.Lock()
@@ -806,11 +808,32 @@ class EchoClientApp:
             except queue.Empty:
                 continue
             if cmd == "start":
-                self._schedule_start()
+                # If already latched in tap-to-toggle mode, this tap stops & transcribes!
+                if self._toggle_latched and self._recording:
+                    self._toggle_latched = False
+                    self._cancel_delay_timer()
+                    self._stop_recording_and_transcribe()
+                    continue
+                self._press_time = time.monotonic()
+                if self.config.get("tap_to_toggle", True):
+                    # Start immediately so 16ms 2.4GHz mouse macro taps always register
+                    self._cancel_delay_timer()
+                    if not self._recording and not self._busy and self.model is not None:
+                        self._start_recording()
+                else:
+                    self._schedule_start()
             elif cmd == "stop":
                 self._cancel_delay_timer()
-                if self._recording:
-                    self._stop_recording_and_transcribe()
+                if not self._recording:
+                    continue
+                held_ms = (time.monotonic() - self._press_time) * 1000.0
+                if self.config.get("tap_to_toggle", True) and not self._toggle_latched and held_ms < 250.0:
+                    # Quick tap (<250ms, e.g. 2.4GHz dongle 16ms DPI macro) -> latch ON until next tap!
+                    self._toggle_latched = True
+                    continue
+                # Normal hold-release -> stop & transcribe
+                self._toggle_latched = False
+                self._stop_recording_and_transcribe()
 
     def _finalize_and_transcribe(self) -> None:
         try:
