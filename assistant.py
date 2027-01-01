@@ -369,8 +369,38 @@ class VoiceAssistant:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
+    def _is_ollama_up(self) -> bool:
+        try:
+            with urllib.request.urlopen(f"{OLLAMA_URL}/api/tags", timeout=1.5):
+                return True
+        except Exception:
+            return False
+
+    def _ensure_ollama_running(self) -> bool:
+        if self._is_ollama_up():
+            return True
+        # Auto-start Ollama silently in the background if installed
+        try:
+            creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            subprocess.Popen(
+                ["ollama", "serve"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=creation_flags,
+            )
+            for _ in range(20):
+                time.sleep(0.4)
+                if self._is_ollama_up():
+                    return True
+        except Exception:
+            pass
+        return False
+
     def load_model(self) -> tuple[bool, str]:
         with self._lock:
+            if not self._ensure_ollama_running():
+                self.loaded = False
+                return False, "Could not start Ollama (is it installed?)"
             try:
                 self._post_json(
                     "/api/generate",
