@@ -12,6 +12,7 @@ from __future__ import annotations
 import ctypes
 from ctypes import wintypes
 from datetime import datetime
+import gc
 import os
 import queue
 import site
@@ -531,6 +532,8 @@ class EchoClientApp:
         self._mic_options, self._mic_index_map = _list_microphones()
 
         self.model: Optional[WhisperModel] = None
+        self._tinyasr: Any = None
+        self._engine_loaded = "none"
         self._model_lock = threading.Lock()
         self._transcribe_lock = threading.Lock()
         self.ducker = MediaDucker(duck_factor=0.18)
@@ -645,11 +648,43 @@ class EchoClientApp:
         if self.config.get("show_pill", True):
             self.ui.show_pill(text, color)
 
-    # ---------------- Whisper model ----------------
+    # ---------------- Speech engine (Whisper / TinyASR) ----------------
+    def _is_engine_ready(self) -> bool:
+        return (self.model is not None) if self._engine_loaded == "whisper" else (self._tinyasr is not None)
+
     def _load_model(self) -> None:
         if not self._model_lock.acquire(blocking=False):
             return
         try:
+            engine = self.config.get("engine", "whisper")
+            if engine == "tinyasr":
+                self._set_state("loading", "TinyASR · loading")
+                self._pill_show("Loading TinyASR...", AMBER)
+                print("[INFO] Loading Telegram TinyASR on CPU (~34 MB/pack)...")
+                # Free Whisper GPU VRAM immediately when switching to TinyASR
+                self.model = None
+                gc.collect()
+                try:
+                    from tinyasr_kit import Transcriber
+                    lang_cfg = self.config.get("language", "en")
+                    if lang_cfg in ("", "auto", None):
+                        langs = ["en", "ml"] if self.config.get("manglish_mode", True) else ["en"]
+                    else:
+                        langs = [lang_cfg]
+                    self._tinyasr = Transcriber(languages=langs, paragraphs=False)
+                    self._engine_loaded = "tinyasr"
+                    label = f"TinyASR · {'+'.join(langs)} · CPU"
+                    self._set_state("ready", label)
+                    self.ui.hide_pill()
+                    print(f"[READY] Loaded {label}.")
+                    return
+                except Exception as exc:
+                    print(f"[WARN] TinyASR load failed ({exc}). Falling back to Whisper...")
+                    self._tinyasr = None
+                    engine = "whisper"
+
+            # Default: faster-whisper (GPU with CPU fallback)
+            self._tinyasr = None
             model_name = self.config.get("model", "large-v3-turbo")
             device = self.config.get("device", "cuda")
             self._set_state("loading", f"{model_name} · loading")
@@ -666,11 +701,34 @@ class EchoClientApp:
                 label = "small · CPU"
 
             self.model = loaded
+            self._engine_loaded = "whisper"
             self._set_state("ready", label)
             self.ui.hide_pill()
             print(f"[READY] Loaded {label}.")
         finally:
             self._model_lock.release()
+
+    def _run_transcribe(self, audio: np.ndarray, lang: Optional[str], vad_ms: int = 350) -> str:
+        if self._engine_loaded == "tinyasr" and self._tinyasr is not None:
+            ta_lang = None if lang in ("", "auto", None) else lang
+            # Keep deterministic language if only 1 pack is loaded
+            if ta_lang is None and not self.config.get("manglish_mode", True):
+                ta_lang = "en"
+            res = self._tinyasr.transcribe(audio, language=ta_lang)
+            return str(getattr(res, "text", "") or "").strip()
+
+        if self.model is None:
+            return ""
+        segments, _ = self.model.transcribe(
+            audio,
+            language=lang,
+            beam_size=1,
+            vad_filter=True,
+            vad_parameters={"min_silence_duration_ms": vad_ms},
+            condition_on_previous_text=False,
+            initial_prompt=self._build_initial_prompt(),
+        )
+        return " ".join(seg.text.strip() for seg in segments).strip()
 
     # ---------------- Audio recording ----------------
     def _audio_callback(self, indata: np.ndarray, frames: int, time_info, status) -> None:
@@ -682,7 +740,7 @@ class EchoClientApp:
                 self.ui.set_audio_level(min(1.0, rms * 14.0))
 
     def _start_recording(self) -> None:
-        if self._recording or self._busy or self.model is None:
+        if self._recording or self._busy or not self._is_engine_ready():
             return
         with self._audio_lock:
             self._audio_chunks = []
@@ -744,19 +802,11 @@ class EchoClientApp:
             if not self._transcribe_lock.acquire(blocking=False):
                 continue
             try:
-                if not self._recording or self.model is None:
+                if not self._recording or not self._is_engine_ready():
                     return
                 lang_cfg = self.config.get("language", "en")
                 lang = None if lang_cfg in ("", "auto", None) else lang_cfg
-                segs, _ = self.model.transcribe(
-                    audio,
-                    language=lang,
-                    beam_size=1,
-                    vad_filter=True,
-                    condition_on_previous_text=False,
-                    initial_prompt=self._build_initial_prompt(),
-                )
-                partial = " ".join(s.text.strip() for s in segs).strip()
+                partial = self._run_transcribe(audio, lang, vad_ms=300)
                 if self.config.get("manglish_mode", True) and partial:
                     partial = transliterate_malayalam(partial)
                 if partial and partial != last_sent and self._recording:
@@ -792,7 +842,7 @@ class EchoClientApp:
         def _fire() -> None:
             with self._delay_lock:
                 self._delay_timer = None
-            if self._key_held and not self._recording and not self._busy and self.model is not None:
+            if self._key_held and not self._recording and not self._busy and self._is_engine_ready():
                 self._start_recording()
 
         with self._delay_lock:
@@ -818,7 +868,7 @@ class EchoClientApp:
                 if self.config.get("tap_to_toggle", True):
                     # Start immediately so 16ms 2.4GHz mouse macro taps always register
                     self._cancel_delay_timer()
-                    if not self._recording and not self._busy and self.model is not None:
+                    if not self._recording and not self._busy and self._is_engine_ready():
                         self._start_recording()
                 else:
                     self._schedule_start()
@@ -874,16 +924,7 @@ class EchoClientApp:
 
             t0 = time.monotonic()
             with self._transcribe_lock:
-                segments, _ = self.model.transcribe(
-                    audio,
-                    language=lang,
-                    beam_size=1,
-                    vad_filter=True,
-                    vad_parameters={"min_silence_duration_ms": 350},
-                    condition_on_previous_text=False,
-                    initial_prompt=self._build_initial_prompt(),
-                )
-            text = " ".join(seg.text.strip() for seg in segments).strip()
+                text = self._run_transcribe(audio, lang, vad_ms=350)
             if self.config.get("manglish_mode", True) and text:
                 text = transliterate_malayalam(text)
             elapsed_ms = int((time.monotonic() - t0) * 1000)

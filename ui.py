@@ -1194,14 +1194,36 @@ class FlowUI:
         self._section_label(s, "Engine", top_pad=12)
         c2 = self._card(s)
 
+        r_eng = self._row(c2, "Speech Engine", "TinyASR uses ~34 MB CPU (0 GB VRAM)")
+        cur_eng = "TinyASR" if self._config.get("engine", "whisper") == "tinyasr" else "Whisper"
+        self._engine_var = ctk.StringVar(value=cur_eng)
+        self._engine_seg = ctk.CTkSegmentedButton(
+            r_eng,
+            values=["Whisper", "TinyASR"],
+            variable=self._engine_var,
+            width=152,
+            height=29,
+            fg_color="#EAEAEF",
+            selected_color=ACCENT,
+            selected_hover_color=ACCENT_HOVER,
+            unselected_color="#EAEAEF",
+            unselected_hover_color="#DFDFE6",
+            text_color=TEXT,
+            font=(FONT_FAMILY, 11, "bold"),
+            corner_radius=8,
+            command=lambda _: self._emit_change(reload_model=True),
+        )
+        self._engine_seg.pack(side="right")
+
+        self._divider(c2)
         r_mod = self._row(c2, "Whisper Model", "Auto-reloads when changed")
         self._model_var = ctk.StringVar(value=self._config["model"])
         self._build_option_menu(r_mod, MODEL_OPTIONS, self._model_var, 152, reload_model=True).pack(side="right")
 
         self._divider(c2)
-        r_dev = self._row(c2, "Processor", "GPU recommended for low latency")
+        r_dev = self._row(c2, "Processor", "GPU recommended for Whisper")
         self._device_var = ctk.StringVar(value="GPU" if self._config["device"] == "cuda" else "CPU")
-        ctk.CTkSegmentedButton(
+        self._device_seg = ctk.CTkSegmentedButton(
             r_dev,
             values=["GPU", "CPU"],
             variable=self._device_var,
@@ -1216,8 +1238,8 @@ class FlowUI:
             font=(FONT_FAMILY, 11, "bold"),
             corner_radius=8,
             command=lambda _: self._emit_change(reload_model=True),
-        ).pack(side="right")
-        # Make active segmented label crisp white via inner buttons
+        )
+        self._device_seg.pack(side="right")
         self._sync_device_btn_colors()
 
         self._section_label(s, "Behavior", top_pad=12)
@@ -1278,15 +1300,12 @@ class FlowUI:
         self._words_entry.bind("<KeyRelease>", self._on_words_typed)
 
     def _sync_device_btn_colors(self) -> None:
-        # Find segmented button and set contrasting text color on selected item
         try:
-            for child in self._settings_view.winfo_children():
-                for sub in child.winfo_children():
-                    for w in sub.winfo_children():
-                        if isinstance(w, ctk.CTkSegmentedButton):
-                            sel = self._device_var.get()
-                            for val, btn in w._buttons_dict.items():
-                                btn.configure(text_color="#FFFFFF" if val == sel else TEXT_SOFT)
+            for seg, var in ((getattr(self, "_device_seg", None), self._device_var), (getattr(self, "_engine_seg", None), self._engine_var)):
+                if seg is not None:
+                    sel = var.get()
+                    for val, btn in seg._buttons_dict.items():
+                        btn.configure(text_color="#FFFFFF" if val == sel else TEXT_SOFT)
         except Exception:
             pass
 
@@ -1744,6 +1763,7 @@ class FlowUI:
         new_cfg = {
             "hotkey": self._hotkey_var.get(),
             "hold_delay_ms": int(self._delay_var.get()),
+            "engine": "tinyasr" if self._engine_var.get() == "TinyASR" else "whisper",
             "model": self._model_var.get(),
             "device": "cuda" if self._device_var.get() == "GPU" else "cpu",
             "language": self._lang_var.get(),

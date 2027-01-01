@@ -57,6 +57,7 @@ LANGUAGE_OPTIONS = [
 DEFAULT_CONFIG: dict[str, Any] = {
     "hotkey": "Alt + Caps Lock",
     "hold_delay_ms": 180,
+    "engine": "whisper",
     "model": "large-v3-turbo",
     "device": "cuda",
     "language": "en",

@@ -9,3 +9,4 @@ pillow>=11.0.0
 customtkinter>=5.2.0
 pycaw>=20240210
 comtypes>=1.4.0
+tinyasr-kit>=0.1.0
