@@ -98,6 +98,10 @@ Available tools:
 - screenshot: {}
 - lock_pc: {}
 - mouse_rgb: {"color":"red|green|blue|purple|yellow|cyan|white|off"}
+- wifi: {"action":"on|off"}
+- bluetooth: {"action":"on|off"}
+- brightness: {"action":"up|down|set","level":0-100}
+- theme: {"mode":"dark|light"}
 
 Rules:
 - If the sentence is a normal message, email, reply, or statement NOT asking the computer to do a task -> return {"type":"dictate"}.
@@ -271,6 +275,35 @@ def _try_fast_rule(command: str) -> Optional[list[dict[str, Any]]]:
     m = re.match(r"^(?:mouse|rgb)\s+(red|green|blue|purple|yellow|cyan|white|off)$", low)
     if m:
         return [{"tool": "mouse_rgb", "args": {"color": m.group(1)}}]
+
+    # Wi-Fi / Bluetooth
+    m = re.match(r"^(turn\s+on|enable|on)\s+wi[\s-]?fi$|^wi[\s-]?fi\s+on$", low)
+    if m:
+        return [{"tool": "wifi", "args": {"action": "on"}}]
+    m = re.match(r"^(turn\s+off|disable|off)\s+wi[\s-]?fi$|^wi[\s-]?fi\s+off$", low)
+    if m:
+        return [{"tool": "wifi", "args": {"action": "off"}}]
+    m = re.match(r"^(turn\s+on|enable|on)\s+bluetooth$|^bluetooth\s+on$", low)
+    if m:
+        return [{"tool": "bluetooth", "args": {"action": "on"}}]
+    m = re.match(r"^(turn\s+off|disable|off)\s+bluetooth$|^bluetooth\s+off$", low)
+    if m:
+        return [{"tool": "bluetooth", "args": {"action": "off"}}]
+
+    # Screen brightness
+    m = re.match(r"^(?:set\s+)?brightness(?:\s+to)?\s+(\d{1,3})\s*%?$", low)
+    if m:
+        return [{"tool": "brightness", "args": {"action": "set", "level": int(m.group(1))}}]
+    if low in ("brightness up", "increase brightness", "brighter"):
+        return [{"tool": "brightness", "args": {"action": "up"}}]
+    if low in ("brightness down", "decrease brightness", "dimmer", "lower brightness"):
+        return [{"tool": "brightness", "args": {"action": "down"}}]
+
+    # Dark / Light mode
+    if low in ("dark mode", "switch to dark mode", "turn on dark mode", "enable dark mode"):
+        return [{"tool": "theme", "args": {"mode": "dark"}}]
+    if low in ("light mode", "switch to light mode", "turn on light mode", "enable light mode"):
+        return [{"tool": "theme", "args": {"mode": "light"}}]
 
     return None
 
@@ -469,6 +502,8 @@ class VoiceAssistant:
             return f"Close {str(args.get('name', 'app')).title()}?"
         if tool == "lock_pc":
             return "Lock your PC?"
+        if tool == "wifi" and str(args.get("action", "")).lower() == "off":
+            return "Turn off Wi-Fi?"
         return f"Run {tool}?"
 
     def execute_action(
@@ -589,5 +624,50 @@ class VoiceAssistant:
             col = str(args.get("color", "purple")).lower()
             ok = _set_karnage_mouse_rgb(col)
             return "Mouse RGB", f"Set to {col.title()}" if ok else "Mouse not found", None
+
+        if tool in ("wifi", "bluetooth"):
+            act = "On" if str(args.get("action", "on")).lower() == "on" else "Off"
+            kind = "WiFi" if tool == "wifi" else "Bluetooth"
+            label = "Wi-Fi" if tool == "wifi" else "Bluetooth"
+            ps = (
+                "Add-Type -AssemblyName System.Runtime.WindowsRuntime; "
+                "$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]; "
+                "Function Await($t,$r){ $net=$asTask.MakeGenericMethod($r).Invoke($null,@($t)); $net.Wait(-1)|Out-Null; $net.Result }; "
+                "[Windows.Devices.Radios.Radio,Windows.System.Devices,ContentType=WindowsRuntime]|Out-Null; "
+                "[Windows.Devices.Radios.RadioAccessStatus,Windows.System.Devices,ContentType=WindowsRuntime]|Out-Null; "
+                "Await ([Windows.Devices.Radios.Radio]::RequestAccessAsync()) ([Windows.Devices.Radios.RadioAccessStatus]) | Out-Null; "
+                "$radios = Await ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]]); "
+                f"$r = $radios | Where-Object {{ $_.Kind -eq '{kind}' }}; "
+                f"if ($r) {{ Await ($r.SetStateAsync([Windows.Devices.Radios.RadioState]::{act})) ([Windows.Devices.Radios.RadioAccessStatus]) | Out-Null }}"
+            )
+            creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            subprocess.Popen(["powershell", "-NoProfile", "-Command", ps], creationflags=creation_flags)
+            return label, f"Turned {act.upper()}", None
+
+        if tool == "brightness":
+            act = str(args.get("action", "set")).lower()
+            if act == "set":
+                lvl = max(0, min(100, int(args.get("level", 60))))
+                ps = f"(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, {lvl})"
+                msg = f"Set to {lvl}%"
+            elif act == "up":
+                ps = "$c=(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness).CurrentBrightness; (Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, [Math]::Min(100,$c+15))"
+                msg = "Turned up"
+            else:
+                ps = "$c=(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness).CurrentBrightness; (Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, [Math]::Max(5,$c-15))"
+                msg = "Turned down"
+            creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            subprocess.Popen(["powershell", "-NoProfile", "-Command", ps], creationflags=creation_flags)
+            return "Brightness", msg, None
+
+        if tool == "theme":
+            is_light = 1 if str(args.get("mode", "dark")).lower() == "light" else 0
+            ps = (
+                f"Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' -Name AppsUseLightTheme -Value {is_light}; "
+                f"Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' -Name SystemUsesLightTheme -Value {is_light}"
+            )
+            creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            subprocess.Popen(["powershell", "-NoProfile", "-Command", ps], creationflags=creation_flags)
+            return "Windows Theme", "Light Mode" if is_light else "Dark Mode", None
 
         raise ValueError(f"Unknown tool: {tool}")

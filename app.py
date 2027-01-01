@@ -641,7 +641,9 @@ class EchoClientApp:
 
         for act in actions:
             tool = str(act.get("tool", "")).lower()
-            if tool in RISKY_TOOLS:
+            args = act.get("args") or {}
+            needs_confirm = tool in RISKY_TOOLS or (tool == "wifi" and str(args.get("action", "")).lower() == "off")
+            if needs_confirm:
                 prompt = self.assistant.describe_action(act)
                 self.ui.show_action_toast(
                     "Confirm Action",
