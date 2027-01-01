@@ -13,8 +13,8 @@
 ## Features
 
 - **Hold-to-Talk Anywhere:** Default **`Alt + Caps Lock`** (plain `Caps Lock` stays normal!) with configurable hold delay (`0–500 ms`) and Chrome `Alt` menu-bar suppression (`0xE8` mask key). Also supports `Caps Lock`, `Right Ctrl`, `Right Alt`, `F8`, and `F9`.
-- **Fast Local Transcription:** Runs `faster-whisper` (`large-v3-turbo`, `medium`, `small`, `base`) locally on **CUDA (GPU)** or **CPU** with smart capitalization and punctuation.
-- **Offline Manglish Mode:** Built-in prompt vocabulary (~95 common Malayalam/Manglish words in [`MANGLISH_WORDS.md`](MANGLISH_WORDS.md)) plus a zero-latency offline Malayalam → Latin transliterator so Malayalam script never slips into your text box.
+- **Fast Local Transcription:** Switch between **`faster-whisper`** (`large-v3-turbo`, `medium`, `small`, `base` on GPU/CPU) and **Telegram's `TinyASR`** (`~34 MB` CPU-only, `0 GB VRAM` via `tinyasr-kit`) right from **Settings → Engine**.
+- **Offline Manglish Mode:** Built-in prompt vocabulary (~180+ common Malayalam/Manglish words in [`MANGLISH_WORDS.md`](MANGLISH_WORDS.md)) plus a zero-latency offline Malayalam → Latin transliterator (~140+ exact overrides) so Malayalam script never slips into your text box.
 - **Live Streaming Preview:** Shows partial words in a floating bubble right above the capsule pill while you speak.
 - **Wispr-Style Floating Capsule:** Anti-aliased horizontal dark pill with a live 10-bar waveform and 8-spoke radial spinner (non-focus-stealing Win32 layered window).
 - **Smart Copy Toast:** If no text box is focused (Desktop, empty webpage background, File Explorer), Echo Client skips `Ctrl+V` and shows a clickable bottom **Copy** toast instead.

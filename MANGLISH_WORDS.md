@@ -1,38 +1,26 @@
 # Built-in Manglish Words
 
-All words below are built into [`manglish.py`](manglish.py) and automatically active when **Manglish mode** is turned **ON**.
+All **234** prompt words and **177** exact Malayalam script overrides below are built into [`manglish.py`](manglish.py) and automatically active when **Manglish mode** is turned **ON**.
 
-> **Note:** The first 45 words in `COMMON_MANGLISH_WORDS` are included in Whisper's prompt bias (`MANGLISH_PROMPT`), and all Malayalam-script overrides below run locally at zero latency to prevent Malayalam Unicode script from appearing in your output.
-
----
-
-## 1. Prompt Vocabulary (`COMMON_MANGLISH_WORDS`)
-
-### Greetings, Address & Slang
-`machane`, `aliyan`, `chetta`, `chechi`, `mone`, `mol`, `da`, `di`, `eda`, `edi`, `adipoli`, `pwoli`, `poli`, `kidu`, `mass`, `scene`, `chumma`, `kollam`, `nannayi`, `sherikkum`, `sheri`, `alle`, `aano`, `aayirunnu`, `kuzhappam`, `kuzhappamilla`
-
-### Question Words & Pronouns
-`entha`, `enthanu`, `enthina`, `engane`, `evide`, `evde`, `eppo`, `eppozha`, `aara`, `aaranu`, `njan`, `nee`, `nammal`, `njammal`, `ningal`, `avar`, `avan`, `aval`, `ente`, `ninte`, `avante`
-
-### Time & Connectors
-`ippo`, `ippozha`, `innu`, `innale`, `naale`, `pinne`, `pakshe`, `ennitu`, `ennittu`, `athanu`, `athukondu`, `koode`, `kurachu`, `valare`, `ellam`, `onnum`, `mathi`, `oru`, `rendu`
-
-### Common Verbs & States
-`und`, `undu`, `illa`, `alla`, `venam`, `venda`, `aavam`, `aavum`, `aayi`, `varunnu`, `varam`, `vannu`, `povam`, `povanam`, `pokam`, `poyi`, `poda`, `podi`, `cheyyam`, `cheyyunnu`, `cheythu`, `cheytho`, `parayam`, `paranju`, `parayu`, `ariyaam`, `ariyilla`, `nokkam`, `nokku`, `kaanaam`, `kandu`, `kazhinju`, `kazhichu`, `theernnu`, `thannu`, `eduthu`, `kitti`, `kittilla`, `vilikkam`, `ayakkam`, `irikkam`
-
-### Everyday Nouns
-`veedu`, `samayam`, `chaya`, `vellam`, `bhakshanam`, `pani`, `thala`, `paisa`, `vandi`
+> **Tip:** You can also add your own personal words (names, slang, project terms) comma-separated inside **Custom Dictionary** in the Echo Client UI.
 
 ---
 
-## 2. Malayalam Script → Manglish Overrides (`_WORD_OVERRIDES`)
+## 1. Prompt Vocabulary (`COMMON_MANGLISH_WORDS` — 234 words)
+
+`machane`, `machan`, `aliyan`, `aliya`, `chetta`, `chechi`, `mone`, `mol`, `mwon`, `mwone`, `da`, `di`, `eda`, `edi`, `amma`, `acha`, `appachan`, `ammachi`, `namaskaram`, `sugham`, `sughamano`, `adipoli`, `pwoli`, `poli`, `kidu`, `mass`, `scene`, `chumma`, `kollam`, `nannayi`, `settaayi`, `sherikkum`, `sheri`, `alle`, `aano`, `aayirunnu`, `kuzhappam`, `kuzhappamilla`, `sathyam`, `ayyo`, `shokam`, `santhosham`, `veshamam`, `pedi`, `kashtam`, `bhayankaram`, `madi`, `maduthu`, `ishttam`, `ishttamilla`, `thettilla`, `nalla`, `valiya`, `cheriya`, `puthiya`, `pazhaya`, `kure`, `ottum`, `kooduthal`, `kuravu`, `veendum`, `pinneyum`, `aadyam`, `avasanam`, `entha`, `enthanu`, `enthina`, `engane`, `evide`, `evde`, `eppo`, `eppozha`, `aara`, `aaranu`, `ethra`, `etho`, `entho`, `njan`, `nee`, `nammal`, `njammal`, `ningal`, `avar`, `avan`, `aval`, `ente`, `ninte`, `avante`, `avalude`, `nammude`, `ningalude`, `ivide`, `avide`, `ithu`, `athu`, `ippo`, `ippozha`, `innu`, `innale`, `naale`, `mattannal`, `pinne`, `pakshe`, `ennitu`, `ennittu`, `athanu`, `athukondu`, `koode`, `kurachu`, `korachu`, `valare`, `ellam`, `onnum`, `mathi`, `mathiyo`, `raavile`, `ucha`, `vaikuneram`, `raathri`, `aazhcha`, `maasam`, `varsham`, `samayam`, `thamasichu`, `onnu`, `oru`, `rendu`, `moonnu`, `naalu`, `anju`, `aaru`, `ezhu`, `ettu`, `onpathu`, `pathu`, `und`, `undu`, `illa`, `alla`, `venam`, `venda`, `aavam`, `aavum`, `aayi`, `aakum`, `varunnu`, `varam`, `vannu`, `varatte`, `varunnille`, `povam`, `povanam`, `pokam`, `poyi`, `povatte`, `poda`, `podi`, `cheyyam`, `cheyyunnu`, `cheythu`, `cheytho`, `cheyyatte`, `cheyyunnille`, `parayam`, `paranju`, `parayu`, `parayunnille`, `ariyaam`, `ariyilla`, `nokkam`, `nokku`, `kaanaam`, `kandu`, `kazhinju`, `kazhichu`, `theernnu`, `thannu`, `eduthu`, `kitti`, `kittilla`, `kittumo`, `vilikkam`, `ayakkam`, `irikkam`, `irikkunnu`, `thudangi`, `thudangam`, `nirthu`, `nirtham`, `marannu`, `marakkalle`, `orthu`, `sradhikku`, `kaathirikku`, `kelkkam`, `kettilla`, `urangaan`, `urangu`, `kulichu`, `nadakkam`, `ezhutham`, `ezhuthu`, `vaayikku`, `padikku`, `padikkam`, `veedu`, `veettil`, `kada`, `joli`, `pani`, `kaaryam`, `paisa`, `vandi`, `mazha`, `veyil`, `kadal`, `puzha`, `kalyanam`, `cinema`, `paattu`, `thala`, `kannu`, `kai`, `chaya`, `vellam`, `bhakshanam`, `choru`, `porotta`, `biriyani`, `dosa`, `idli`, `appam`, `puttu`, `payasam`
+
+---
+
+## 2. Malayalam Script → Manglish Overrides (`_WORD_OVERRIDES` — 177 entries)
 
 | Malayalam | Manglish |
 | :--- | :--- |
 | നാളെ | `naale` |
 | ഇന്ന് | `innu` |
 | ഇന്നലെ | `innale` |
-| ഇപ്പോൾ / ഇപ്പോ | `ippo` |
+| ഇപ്പോൾ | `ippo` |
+| ഇപ്പോ | `ippo` |
 | എന്താ | `entha` |
 | എന്താണ് | `enthanu` |
 | എന്തിനാ | `enthina` |
@@ -110,5 +98,98 @@ All words below are built into [`manglish.py`](manglish.py) and automatically ac
 | ഒന്നും | `onnum` |
 | കുറച്ച് | `kurachu` |
 | വളരെ | `valare` |
-
-> Want to add your own extra words anytime? Type them comma-separated into **Custom Words / Spelling** in the Settings UI, or tell me which ones to add to `manglish.py`!
+| സുഖം | `sugham` |
+| സുഖമാണോ | `sughamano` |
+| നമസ്കാരം | `namaskaram` |
+| സത്യം | `sathyam` |
+| അയ്യോ | `ayyo` |
+| ശോകം | `shokam` |
+| സന്തോഷം | `santhosham` |
+| വിഷമം | `veshamam` |
+| പേടി | `pedi` |
+| കഷ്ടം | `kashtam` |
+| ഭയങ്കരം | `bhayankaram` |
+| ഇഷ്ടം | `ishttam` |
+| ഇഷ്ടമില്ല | `ishttamilla` |
+| മടി | `madi` |
+| മടുത്തു | `maduthu` |
+| നല്ല | `nalla` |
+| വലിയ | `valiya` |
+| ചെറിയ | `cheriya` |
+| പുതിയ | `puthiya` |
+| പഴയ | `pazhaya` |
+| കുറെ | `kure` |
+| ഒട്ടും | `ottum` |
+| കൂടുതൽ | `kooduthal` |
+| കുറവ് | `kuravu` |
+| വീണ്ടും | `veendum` |
+| ആദ്യം | `aadyam` |
+| അവസാനം | `avasanam` |
+| എത്ര | `ethra` |
+| ഇവിടെ | `ivide` |
+| അവിടെ | `avide` |
+| ഇത് | `ithu` |
+| അത് | `athu` |
+| നമ്മുടെ | `nammude` |
+| നിങ്ങളുടെ | `ningalude` |
+| രാവിലെ | `raavile` |
+| ഉച്ചയ്ക്ക് | `uchakku` |
+| വൈകുന്നേരം | `vaikuneram` |
+| രാത്രി | `raathri` |
+| ആഴ്ച | `aazhcha` |
+| മാസം | `maasam` |
+| വർഷം | `varsham` |
+| താമസിച്ചു | `thamasichu` |
+| മറ്റന്നാൾ | `mattannal` |
+| തുടങ്ങി | `thudangi` |
+| തുടങ്ങാം | `thudangam` |
+| നിർത്തു | `nirthu` |
+| നിർത്താം | `nirtham` |
+| മറന്നു | `marannu` |
+| മറക്കല്ലേ | `marakkalle` |
+| കേൾക്കാം | `kelkkam` |
+| കേട്ടില്ല | `kettilla` |
+| ഉറങ്ങാം | `urangaan` |
+| ഉറങ്ങു | `urangu` |
+| കുളിച്ചു | `kulichu` |
+| നടക്കാം | `nadakkam` |
+| എഴുതാം | `ezhutham` |
+| പഠിക്കാം | `padikkam` |
+| കാത്തിരിക്കു | `kaathirikku` |
+| ശ്രദ്ധിക്കു | `sradhikku` |
+| വീട്ടിൽ | `veettil` |
+| കട | `kada` |
+| ജോലി | `joli` |
+| കാര്യം | `kaaryam` |
+| മഴ | `mazha` |
+| വെയിൽ | `veyil` |
+| കടൽ | `kadal` |
+| പുഴ | `puzha` |
+| കല്യാണം | `kalyanam` |
+| സിനിമ | `cinema` |
+| പാട്ട് | `paattu` |
+| ഭക്ഷണം | `bhakshanam` |
+| ചോറ് | `choru` |
+| പൊറോട്ട | `porotta` |
+| ബിരിയാണി | `biriyani` |
+| ദോശ | `dosa` |
+| ഇഡലി | `idli` |
+| അപ്പം | `appam` |
+| പുട്ട് | `puttu` |
+| പായസം | `payasam` |
+| ഒന്ന് | `onnu` |
+| മൂന്ന് | `moonnu` |
+| നാല് | `naalu` |
+| അഞ്ച് | `anju` |
+| ആറ് | `aaru` |
+| ഏഴ് | `ezhu` |
+| എട്ട് | `ettu` |
+| ഒൻപത് | `onpathu` |
+| പത്ത് | `pathu` |
+| മതിയോ | `mathiyo` |
+| കിട്ടുമോ | `kittumo` |
+| കിട്ടിയില്ല | `kittiyilla` |
+| അമ്മ | `amma` |
+| അച്ഛൻ | `achan` |
+| മോനെ | `mone` |
+| മോൾ | `mol` |
