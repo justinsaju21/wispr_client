@@ -110,20 +110,24 @@ Rules:
 # ---------------------------------------------------------------------------
 # Trigger detection helpers
 # ---------------------------------------------------------------------------
+# Phonetic variants STT models commonly emit for "Echo"
+_WAKE = r"(?:echo|eco|ekko|ecko|eko|ecco|ekho|aiko)"
+_POLITE = r"(?:(?:can\s+you|could\s+you|would\s+you|please)\s+)*"
+
 _ON_RE = re.compile(
-    r"^(?:hey\s+|ok(?:ay)?\s+)?(?:echo(?:\s+client)?\s*,?\s*)?(?:turn\s+on|enable|start|activate)\s+(?:the\s+)?voice\s+assistant[.!?]*$",
+    rf"^(?:hey\s+|ok(?:ay)?\s+)?(?:{_WAKE}(?:\s+client)?\s*[,:\-]?\s*)?(?:turn\s+on|enable|start|activate)\s+(?:the\s+)?voice\s+assistant[.!?]*$",
     re.IGNORECASE,
 )
 _OFF_RE = re.compile(
-    r"^(?:hey\s+|ok(?:ay)?\s+)?(?:echo(?:\s+client)?\s*,?\s*)?(?:turn\s+off|disable|stop|deactivate|exit|close)\s+(?:the\s+)?voice\s+assistant[.!?]*$",
+    rf"^(?:hey\s+|ok(?:ay)?\s+)?(?:{_WAKE}(?:\s+client)?\s*[,:\-]?\s*)?(?:turn\s+off|disable|stop|deactivate|exit|close)\s+(?:the\s+)?voice\s+assistant[.!?]*$",
     re.IGNORECASE,
 )
 _PREFIX_RE = re.compile(
-    r"^(?:hey\s+|ok(?:ay)?\s+)?echo(?:\s+client)?\s*[,:\-]\s*(.+)$",
+    rf"^(?:hey\s+|ok(?:ay)?\s+)?{_WAKE}(?:\s+client)?\s*[,:\-]\s*(.+)$",
     re.IGNORECASE,
 )
 _PREFIX_LOOSE_RE = re.compile(
-    r"^(?:hey\s+|ok(?:ay)?\s+)?echo\s+(open|close|launch|calculate|calc|compute|what\s+is|search|google|youtube|mute|unmute|volume|turn\s+up|turn\s+down|pause|play|resume|next|previous|skip|timer|set\s+a?\s*timer|note|take\s+a?\s*note|screenshot|lock|mouse)\b(.*)$",
+    rf"^(?:hey\s+|ok(?:ay)?\s+)?{_WAKE}(?:\s+client)?\s+{_POLITE}(open|close|launch|start|calculate|calc|compute|what\s+is|what's|search|google|youtube|mute|unmute|volume|turn\s+up|turn\s+down|lower|raise|pause|play|resume|next|previous|skip|timer|set\s+a?\s*timer|note|take\s+a?\s*note|screenshot|lock|mouse|rgb)\b(.*)$",
     re.IGNORECASE,
 )
 
@@ -231,13 +235,13 @@ def _try_fast_rule(command: str) -> Optional[list[dict[str, Any]]]:
         return [{"tool": "close_app", "args": {"name": m.group(1).strip()}}]
 
     # Direct media/volume
-    if low in ("mute", "mute volume", "mute sound", "mute audio"):
+    if re.match(r"^mute(?:\s+(?:the\s+|my\s+)?(?:volume|sound|audio|laptop|pc|computer|system|speakers?))?$", low):
         return [{"tool": "volume", "args": {"action": "mute"}}]
-    if low in ("unmute", "unmute volume", "unmute sound"):
+    if re.match(r"^unmute(?:\s+(?:the\s+|my\s+)?(?:volume|sound|audio|laptop|pc|computer|system|speakers?))?$", low):
         return [{"tool": "volume", "args": {"action": "unmute"}}]
-    if low in ("volume up", "louder", "increase volume"):
+    if low in ("volume up", "louder", "increase volume", "turn up volume", "turn up the volume"):
         return [{"tool": "volume", "args": {"action": "up"}}]
-    if low in ("volume down", "quieter", "lower volume", "decrease volume"):
+    if low in ("volume down", "quieter", "lower volume", "decrease volume", "turn down volume", "turn down the volume"):
         return [{"tool": "volume", "args": {"action": "down"}}]
     if low in ("pause", "pause music", "play", "resume", "play pause", "resume music"):
         return [{"tool": "media", "args": {"action": "play_pause"}}]
