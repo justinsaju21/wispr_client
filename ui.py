@@ -495,6 +495,19 @@ class FlowUI:
         """Show a bottom clickable Copy toast when no text box was focused."""
         self._queue.put(("copy_toast", text))
 
+    def show_action_toast(
+        self,
+        title: str,
+        detail: str,
+        copy_text: Optional[str] = None,
+        confirm_cb: Optional[Callable[[], None]] = None,
+    ) -> None:
+        """Show a bottom toast for assistant results or risky-action confirmation."""
+        self._queue.put(("action_toast", (title, detail, copy_text, confirm_cb)))
+
+    def set_assistant_active(self, active: bool) -> None:
+        self._queue.put(("assistant_active", active))
+
     def show_window(self) -> None:
         self._queue.put(("win_show", None))
 
@@ -545,6 +558,13 @@ class FlowUI:
                     self._render_insights()
                 elif cmd == "copy_toast":
                     self._show_copy_toast_ui(payload)
+                elif cmd == "action_toast":
+                    self._show_action_toast_ui(*payload)
+                elif cmd == "assistant_active":
+                    if hasattr(self, "_assistant_var"):
+                        self._assistant_var.set(bool(payload))
+                        self._config["assistant_mode"] = bool(payload)
+                        self._render_hotkey_keycaps()
                 elif cmd == "quit":
                     if self._pill_hwnd:
                         _u32.DestroyWindow(self._pill_hwnd)
@@ -739,6 +759,7 @@ class FlowUI:
     def _build_copy_toast(self) -> None:
         self._toast_hide_timer: Optional[str] = None
         self._toast_text = ""
+        self._toast_confirm_cb: Optional[Callable[[], None]] = None
 
         toast = tk.Toplevel(self.root)
         self._toast = toast
@@ -759,13 +780,14 @@ class FlowUI:
         text_col = tk.Frame(outer, bg="#0C0C0F")
         text_col.pack(side=tk.LEFT, padx=(2, 12))
 
-        tk.Label(
+        self._toast_title_lbl = tk.Label(
             text_col,
             text="No text box selected",
             fg="#9E9EA8",
             bg="#0C0C0F",
             font=(FONT_FAMILY, 9),
-        ).pack(anchor="w")
+        )
+        self._toast_title_lbl.pack(anchor="w")
 
         self._toast_snippet = tk.Label(
             text_col,
@@ -787,9 +809,21 @@ class FlowUI:
             cursor="hand2",
         )
         self._toast_copy_btn.pack(side=tk.LEFT)
-        self._toast_copy_btn.bind("<Button-1>", self._on_toast_copy)
+        self._toast_copy_btn.bind("<Button-1>", self._on_toast_primary)
         self._toast_copy_btn.bind("<Enter>", lambda _e: self._toast_copy_btn.configure(bg="#DCDCE2"))
         self._toast_copy_btn.bind("<Leave>", lambda _e: self._toast_copy_btn.configure(bg="#F5F5F7"))
+
+        self._toast_cancel_btn = tk.Label(
+            outer,
+            text="Cancel",
+            fg="#C8C8D0",
+            bg="#26262E",
+            font=(FONT_FAMILY, 10, "bold"),
+            padx=10,
+            pady=5,
+            cursor="hand2",
+        )
+        self._toast_cancel_btn.bind("<Button-1>", lambda _e: self._hide_copy_toast_ui())
 
         toast.update_idletasks()
         hwnd = _u32.GetParent(toast.winfo_id()) or toast.winfo_id()
@@ -798,12 +832,7 @@ class FlowUI:
             _u32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST)
         toast.withdraw()
 
-    def _show_copy_toast_ui(self, text: str) -> None:
-        self._toast_text = text
-        snippet = text if len(text) <= 42 else text[:41].rstrip() + "…"
-        self._toast_snippet.configure(text=snippet)
-        self._toast_copy_btn.configure(text="Copy", fg="#0C0C0F", bg="#F5F5F7")
-
+    def _position_and_show_toast(self, timeout_ms: int = 7000) -> None:
         self._toast.update_idletasks()
         hwnd = _u32.GetParent(self._toast.winfo_id()) or self._toast.winfo_id()
         rect = _RECT()
@@ -820,9 +849,53 @@ class FlowUI:
 
         if self._toast_hide_timer:
             self.root.after_cancel(self._toast_hide_timer)
-        self._toast_hide_timer = self.root.after(7000, self._hide_copy_toast_ui)
+        self._toast_hide_timer = self.root.after(timeout_ms, self._hide_copy_toast_ui)
 
-    def _on_toast_copy(self, _event=None) -> None:
+    def _show_copy_toast_ui(self, text: str) -> None:
+        self._toast_confirm_cb = None
+        self._toast_text = text
+        snippet = text if len(text) <= 42 else text[:41].rstrip() + "…"
+        self._toast_title_lbl.configure(text="No text box selected")
+        self._toast_snippet.configure(text=snippet)
+        self._toast_cancel_btn.pack_forget()
+        self._toast_copy_btn.configure(text="Copy", fg="#0C0C0F", bg="#F5F5F7")
+        self._toast_copy_btn.pack(side=tk.LEFT)
+        self._position_and_show_toast(7000)
+
+    def _show_action_toast_ui(
+        self,
+        title: str,
+        detail: str,
+        copy_text: Optional[str] = None,
+        confirm_cb: Optional[Callable[[], None]] = None,
+    ) -> None:
+        self._toast_text = copy_text or ""
+        self._toast_confirm_cb = confirm_cb
+        self._toast_title_lbl.configure(text=title)
+        shown = detail if len(detail) <= 44 else detail[:43].rstrip() + "…"
+        self._toast_snippet.configure(text=shown)
+        self._toast_copy_btn.pack_forget()
+        self._toast_cancel_btn.pack_forget()
+
+        if confirm_cb is not None:
+            self._toast_copy_btn.configure(text="Confirm", fg="#FFFFFF", bg=RED)
+            self._toast_copy_btn.pack(side=tk.LEFT, padx=(0, 6))
+            self._toast_cancel_btn.pack(side=tk.LEFT)
+            self._position_and_show_toast(10000)
+        elif copy_text:
+            self._toast_copy_btn.configure(text="Copy", fg="#0C0C0F", bg="#F5F5F7")
+            self._toast_copy_btn.pack(side=tk.LEFT)
+            self._position_and_show_toast(6000)
+        else:
+            self._position_and_show_toast(3200)
+
+    def _on_toast_primary(self, _event=None) -> None:
+        if self._toast_confirm_cb is not None:
+            cb = self._toast_confirm_cb
+            self._toast_confirm_cb = None
+            self._hide_copy_toast_ui()
+            cb()
+            return
         if self._toast_text:
             pyperclip.copy(self._toast_text)
         self._toast_copy_btn.configure(text="Copied ✓", fg="#FFFFFF", bg=GREEN)
@@ -832,6 +905,7 @@ class FlowUI:
 
     def _hide_copy_toast_ui(self) -> None:
         self._toast_hide_timer = None
+        self._toast_confirm_cb = None
         self._toast.withdraw()
 
     # ------------------------------------------------------------------
@@ -1131,7 +1205,9 @@ class FlowUI:
                 ctk.CTkLabel(self._keycap_row, text="+", text_color=MUTED, font=(FONT_FAMILY, 11)).pack(side="left", padx=4)
 
         tail = " to speak · release to paste"
-        if hk == "Alt + Caps Lock":
+        if self._config.get("assistant_mode", False):
+            tail = " · Assistant Mode ON (say 'turn off voice assistant' to exit)"
+        elif hk == "Alt + Caps Lock":
             tail = " to speak · Caps Lock stays normal"
         elif hk == "Caps Lock":
             tail = " to speak · Shift+Caps toggles normally"
@@ -1248,6 +1324,7 @@ class FlowUI:
         self._punct_var = ctk.BooleanVar(value=bool(self._config["smart_punctuation"]))
         self._manglish_var = ctk.BooleanVar(value=bool(self._config.get("manglish_mode", True)))
         self._toggle_var = ctk.BooleanVar(value=bool(self._config.get("tap_to_toggle", True)))
+        self._assistant_var = ctk.BooleanVar(value=bool(self._config.get("assistant_mode", False)))
         self._restore_var = ctk.BooleanVar(value=bool(self._config["restore_clipboard"]))
         self._pill_var = ctk.BooleanVar(value=bool(self._config["show_pill"]))
         self._preview_var = ctk.BooleanVar(value=bool(self._config.get("live_preview", True)))
@@ -1255,6 +1332,8 @@ class FlowUI:
         self._sound_var = ctk.BooleanVar(value=bool(self._config.get("sound_effects", True)))
         self._startup_var = ctk.BooleanVar(value=bool(self._config["start_with_windows"]))
 
+        self._add_switch(c3, "Voice Assistant", "Offline llama3.2:3b · 0 GB VRAM when off", self._assistant_var)
+        self._divider(c3)
         self._add_switch(c3, "Tap to toggle", "Quick tap starts/stops (great for 2.4GHz mouse)", self._toggle_var)
         self._divider(c3)
         self._add_switch(c3, "Smart punctuation", "Capitalization, commas & periods", self._punct_var)
@@ -1771,6 +1850,8 @@ class FlowUI:
             "smart_punctuation": bool(self._punct_var.get()),
             "manglish_mode": bool(self._manglish_var.get()),
             "tap_to_toggle": bool(self._toggle_var.get()),
+            "assistant_mode": bool(self._assistant_var.get()),
+            "assistant_model": self._config.get("assistant_model", "llama3.2:3b"),
             "restore_clipboard": bool(self._restore_var.get()),
             "show_pill": bool(self._pill_var.get()),
             "live_preview": bool(self._preview_var.get()),

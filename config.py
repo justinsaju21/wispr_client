@@ -65,6 +65,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "smart_punctuation": True,
     "manglish_mode": True,
     "tap_to_toggle": True,
+    "assistant_mode": False,
+    "assistant_model": "llama3.2:3b",
     "restore_clipboard": True,
     "show_pill": True,
     "live_preview": True,

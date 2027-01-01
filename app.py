@@ -75,6 +75,13 @@ from config import (
 )
 
 LOGO_PNG = APP_DIR / "assets" / "logo.png"
+from assistant import (
+    RISKY_TOOLS,
+    VoiceAssistant,
+    extract_one_off_command,
+    is_disable_command,
+    is_enable_command,
+)
 from manglish import COMMON_MANGLISH_WORDS, MANGLISH_PROMPT, transliterate_malayalam
 from media import MediaDucker
 from sounds import play_end, play_start
@@ -537,6 +544,8 @@ class EchoClientApp:
         self._model_lock = threading.Lock()
         self._transcribe_lock = threading.Lock()
         self.ducker = MediaDucker(duck_factor=0.18)
+        self.assistant = VoiceAssistant(model=str(self.config.get("assistant_model", "llama3.2:3b")))
+        self.config["assistant_mode"] = False  # Always start unloaded (0 GB VRAM) until activated
         self._current_app_name = "Unknown"
         self.device_label = "loading..."
         self.last_transcript = self.history[0]["text"] if self.history else ""
@@ -576,6 +585,7 @@ class EchoClientApp:
     # ---------------- Config & History ----------------
     def _on_config_change(self, new_cfg: dict[str, Any], reload_model: bool) -> None:
         prev_startup = self.config.get("start_with_windows", False)
+        prev_assistant = bool(self.config.get("assistant_mode", False))
         self.config = dict(new_cfg)
         self._target_vk = HOTKEY_MAP.get(self.config.get("hotkey", "Caps Lock"), VK_CAPITAL)
         save_config(self.config)
@@ -583,11 +593,63 @@ class EchoClientApp:
         if self.config["start_with_windows"] != prev_startup:
             set_startup_enabled(bool(self.config["start_with_windows"]))
 
+        if bool(self.config.get("assistant_mode", False)) != prev_assistant:
+            if self.config["assistant_mode"]:
+                threading.Thread(target=self._activate_assistant, daemon=True).start()
+            else:
+                threading.Thread(target=self._deactivate_assistant, daemon=True).start()
+
         if not self.config["show_pill"]:
             self.ui.hide_pill()
 
         if reload_model:
             threading.Thread(target=self._load_model, daemon=True).start()
+
+    def _activate_assistant(self) -> None:
+        self.config["assistant_mode"] = True
+        self.ui.set_assistant_active(True)
+        self.ui.show_action_toast("Voice Assistant", f"Loading {self.assistant.model}…")
+        ok, msg = self.assistant.load_model()
+        if ok:
+            self.ui.show_action_toast("Voice Assistant ON", f"{self.assistant.model} ready · say 'turn off voice assistant' to unload")
+        else:
+            self.config["assistant_mode"] = False
+            self.ui.set_assistant_active(False)
+            self.ui.show_action_toast("Assistant Error", msg)
+
+    def _deactivate_assistant(self) -> None:
+        self.config["assistant_mode"] = False
+        self.ui.set_assistant_active(False)
+        self.assistant.unload_model()
+        self.ui.show_action_toast("Voice Assistant OFF", "Model unloaded · GPU VRAM freed")
+
+    def _handle_assistant_actions(self, actions: list[dict[str, Any]]) -> None:
+        def _run_one(act: dict[str, Any]) -> None:
+            try:
+                title, detail, copy_text = self.assistant.execute_action(
+                    act,
+                    on_timer_done=lambda lbl: (
+                        play_end(),
+                        self.ui.show_action_toast("Timer Finished!", lbl),
+                    ),
+                )
+                if copy_text:
+                    pyperclip.copy(copy_text)
+                self.ui.show_action_toast(title, detail, copy_text=copy_text)
+            except Exception as exc:
+                self.ui.show_action_toast("Action failed", str(exc))
+
+        for act in actions:
+            tool = str(act.get("tool", "")).lower()
+            if tool in RISKY_TOOLS:
+                prompt = self.assistant.describe_action(act)
+                self.ui.show_action_toast(
+                    "Confirm Action",
+                    prompt,
+                    confirm_cb=lambda a=act: threading.Thread(target=_run_one, args=(a,), daemon=True).start(),
+                )
+            else:
+                _run_one(act)
 
     def _on_clear_history(self) -> None:
         self.history = []
@@ -936,6 +998,44 @@ class EchoClientApp:
                 return
 
             self.last_transcript = text
+            can_paste = _has_pasteable_target()
+
+            # 1. Explicit voice assistant ON/OFF toggle
+            if is_enable_command(text):
+                self.ui.set_pill_preview("")
+                self.ui.hide_pill()
+                threading.Thread(target=self._activate_assistant, daemon=True).start()
+                self._set_state("ready")
+                return
+            if is_disable_command(text):
+                self.ui.set_pill_preview("")
+                self.ui.hide_pill()
+                threading.Thread(target=self._deactivate_assistant, daemon=True).start()
+                self._set_state("ready")
+                return
+
+            # 2. One-off trigger prefix ("echo, ..." / "hey echo open ...") works even in Dictation Mode
+            one_off = extract_one_off_command(text)
+            if one_off is not None:
+                self.ui.set_pill_preview("")
+                self.ui.hide_pill()
+                decision = self.assistant.route(one_off, has_textbox=can_paste, force_command=True)
+                if decision.get("type") == "action":
+                    self._handle_assistant_actions(decision["actions"])
+                    self._set_state("ready")
+                    return
+                text = decision.get("text", one_off)
+
+            # 3. Smart Intent Gate when explicit Assistant Mode is ON
+            elif self.config.get("assistant_mode", False):
+                decision = self.assistant.route(text, has_textbox=can_paste, force_command=False)
+                if decision.get("type") == "action":
+                    self.ui.set_pill_preview("")
+                    self.ui.hide_pill()
+                    self._handle_assistant_actions(decision["actions"])
+                    self._set_state("ready")
+                    return
+
             self._append_history(text)
             self.stats = record_dictation_stat(
                 self.stats,
@@ -947,7 +1047,6 @@ class EchoClientApp:
             )
             self.ui.push_stats(self.stats)
 
-            can_paste = _has_pasteable_target()
             if can_paste:
                 print(f"[PASTED] ({self._current_app_name} | {duration:.1f}s -> {elapsed_ms}ms) {text}")
                 _paste_text(text, restore_clipboard=bool(self.config.get("restore_clipboard", True)))
