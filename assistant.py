@@ -37,32 +37,32 @@ RISKY_TOOLS = {"close_app", "lock_pc"}
 
 # Known Windows apps mapped to launch command & process names (for close confirmation)
 APP_ALIASES: dict[str, tuple[str, list[str]]] = {
-    "chrome": ("chrome", ["chrome.exe"]),
-    "google chrome": ("chrome", ["chrome.exe"]),
-    "browser": ("chrome", ["chrome.exe"]),
-    "brave": ("brave", ["brave.exe"]),
-    "edge": ("msedge", ["msedge.exe"]),
-    "calculator": ("calc", ["CalculatorApp.exe", "calc.exe"]),
-    "calc": ("calc", ["CalculatorApp.exe", "calc.exe"]),
-    "notepad": ("notepad", ["notepad.exe"]),
-    "vs code": ("code", ["Code.exe"]),
-    "vscode": ("code", ["Code.exe"]),
-    "code": ("code", ["Code.exe"]),
-    "explorer": ("explorer", ["explorer.exe"]),
-    "file explorer": ("explorer", ["explorer.exe"]),
-    "files": ("explorer", ["explorer.exe"]),
-    "terminal": ("wt", ["WindowsTerminal.exe"]),
-    "cmd": ("cmd", ["cmd.exe"]),
-    "powershell": ("powershell", ["powershell.exe"]),
-    "task manager": ("taskmgr", ["Taskmgr.exe"]),
-    "settings": ("start ms-settings:", ["SystemSettings.exe"]),
-    "paint": ("mspaint", ["mspaint.exe"]),
-    "spotify": ("start spotify:", ["Spotify.exe"]),
-    "whatsapp": ("start whatsapp:", ["WhatsApp.Root.exe"]),
-    "discord": ("start discord:", ["Discord.exe"]),
-    "word": ("winword", ["WINWORD.EXE"]),
-    "excel": ("excel", ["EXCEL.EXE"]),
-    "snipping tool": ("snippingtool", ["SnippingTool.exe"]),
+    "chrome": ('start "" chrome', ["chrome.exe"]),
+    "google chrome": ('start "" chrome', ["chrome.exe"]),
+    "browser": ('start "" chrome', ["chrome.exe"]),
+    "brave": ('start "" brave', ["brave.exe"]),
+    "edge": ('start "" msedge', ["msedge.exe"]),
+    "calculator": ('start "" calc', ["CalculatorApp.exe", "calc.exe"]),
+    "calc": ('start "" calc', ["CalculatorApp.exe", "calc.exe"]),
+    "notepad": ('start "" notepad', ["notepad.exe"]),
+    "vs code": ('start "" code', ["Code.exe"]),
+    "vscode": ('start "" code', ["Code.exe"]),
+    "code": ('start "" code', ["Code.exe"]),
+    "explorer": ('start "" explorer', ["explorer.exe"]),
+    "file explorer": ('start "" explorer', ["explorer.exe"]),
+    "files": ('start "" explorer', ["explorer.exe"]),
+    "terminal": ('start "" wt', ["WindowsTerminal.exe"]),
+    "cmd": ('start "" cmd', ["cmd.exe"]),
+    "powershell": ('start "" powershell', ["powershell.exe"]),
+    "task manager": ('start "" taskmgr', ["Taskmgr.exe"]),
+    "settings": ('start "" ms-settings:', ["SystemSettings.exe"]),
+    "paint": ('start "" mspaint', ["mspaint.exe"]),
+    "spotify": ('start "" spotify:', ["Spotify.exe"]),
+    "whatsapp": ('start "" whatsapp:', ["WhatsApp.Root.exe"]),
+    "discord": ('start "" discord:', ["Discord.exe"]),
+    "word": ('start "" winword', ["WINWORD.EXE"]),
+    "excel": ('start "" excel', ["EXCEL.EXE"]),
+    "snipping tool": ('start "" snippingtool', ["SnippingTool.exe"]),
 }
 
 SITE_URLS: dict[str, str] = {
@@ -518,8 +518,8 @@ class VoiceAssistant:
         if tool == "open_app":
             name = str(args.get("name", "")).strip().lower()
             entry = APP_ALIASES.get(name)
-            cmd = entry[0] if entry else name
-            subprocess.Popen(cmd, shell=True)
+            cmd = entry[0] if entry else f'start "" "{name}"'
+            subprocess.Popen(cmd, shell=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
             return "Opened app", name.title(), None
 
         if tool == "close_app":
