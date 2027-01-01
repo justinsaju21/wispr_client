@@ -773,8 +773,9 @@ class EchoClientApp:
     def _run_transcribe(self, audio: np.ndarray, lang: Optional[str], vad_ms: int = 350) -> str:
         if self._engine_loaded == "tinyasr" and self._tinyasr is not None:
             ta_lang = None if lang in ("", "auto", None) else lang
-            # Keep deterministic language if only 1 pack is loaded
-            if ta_lang is None and not self.config.get("manglish_mode", True):
+            # Force English pack when Assistant Mode is ON or Manglish mode is OFF
+            # so tinylid never misclassifies short English commands as Malayalam.
+            if ta_lang is None and (self.config.get("assistant_mode", False) or not self.config.get("manglish_mode", True)):
                 ta_lang = "en"
             res = self._tinyasr.transcribe(audio, language=ta_lang)
             return str(getattr(res, "text", "") or "").strip()
