@@ -266,10 +266,32 @@ def _try_fast_rule(command: str) -> Optional[list[dict[str, Any]]]:
     if m:
         return [{"tool": "quick_note", "args": {"text": m.group(1).strip()}}]
 
-    # Search
+    # Compound: "open chrome and search (for) X (on google/youtube/github)"
+    m = re.match(
+        r"^(?:open|launch)\s+(?:chrome|google chrome|browser)\s+(?:and\s+)?(?:search|look\s+up|google)(?:\s+for)?\s+(.+?)(?:\s+(?:on|in)\s+(youtube|google|github))?$",
+        s,
+        re.IGNORECASE,
+    )
+    if m:
+        site = (m.group(2) or "google").lower()
+        return [{"tool": "search_web", "args": {"site": site, "query": m.group(1).strip()}}]
+
+    # Search: "search for X on youtube", "search X on google", "google X", "search X"
+    m = re.match(
+        r"^(?:search|look\s+up)\s+(?:for\s+)?(.+?)\s+(?:on|in)\s+(youtube|google|github)$",
+        s,
+        re.IGNORECASE,
+    )
+    if m:
+        return [{"tool": "search_web", "args": {"site": m.group(2).lower(), "query": m.group(1).strip()}}]
+
     m = re.match(r"^(?:search\s+)?(youtube|google|github)\s+(?:for\s+)?(.+)$", s, re.IGNORECASE)
     if m:
         return [{"tool": "search_web", "args": {"site": m.group(1).lower(), "query": m.group(2).strip()}}]
+
+    m = re.match(r"^(?:search(?:\s+for)?|look\s+up)\s+(.+)$", s, re.IGNORECASE)
+    if m:
+        return [{"tool": "search_web", "args": {"site": "google", "query": m.group(1).strip()}}]
 
     # Mouse RGB
     m = re.match(r"^(?:mouse|rgb)\s+(red|green|blue|purple|yellow|cyan|white|off)$", low)
