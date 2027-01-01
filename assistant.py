@@ -105,6 +105,7 @@ Rules:
 - Only return {"type":"action"} when the user clearly intends to execute a command.
 - Convert word math like "18 percent of 4500" -> "0.18 * 4500", "25 times 4" -> "25 * 4", "square root of 144" -> "sqrt(144)".
 - Support multiple actions if the user asks for two things (e.g. "mute and open calculator").
+- Fix obvious speech-to-text typos (e.g. "meat my laptop" / "moot my laptop" -> volume mute, "calc" -> calculator).
 """
 
 # ---------------------------------------------------------------------------
@@ -127,7 +128,7 @@ _PREFIX_RE = re.compile(
     re.IGNORECASE,
 )
 _PREFIX_LOOSE_RE = re.compile(
-    rf"^(?:hey\s+|ok(?:ay)?\s+)?{_WAKE}(?:\s+client)?\s+{_POLITE}(open|close|launch|start|calculate|calc|compute|what\s+is|what's|search|google|youtube|mute|unmute|volume|turn\s+up|turn\s+down|lower|raise|pause|play|resume|next|previous|skip|timer|set\s+a?\s*timer|note|take\s+a?\s*note|screenshot|lock|mouse|rgb)\b(.*)$",
+    rf"^(?:hey\s+|ok(?:ay)?\s+)?{_WAKE}(?:\s+client)?\s+(?:(?:can\s+you|could\s+you|would\s+you|please)\s+(.+)|{_POLITE}(open|close|launch|start|calculate|calc|compute|what\s+is|what's|search|google|youtube|mute|meat|unmute|volume|turn\s+up|turn\s+down|lower|raise|pause|play|resume|next|previous|skip|timer|set\s+a?\s*timer|note|take\s+a?\s*note|screenshot|lock|mouse|rgb)\b(.*))$",
     re.IGNORECASE,
 )
 
@@ -148,7 +149,9 @@ def extract_one_off_command(text: str) -> Optional[str]:
         return m.group(1).strip()
     m2 = _PREFIX_LOOSE_RE.match(s)
     if m2:
-        return (m2.group(1) + m2.group(2)).strip()
+        if m2.group(1):
+            return m2.group(1).strip()
+        return (m2.group(2) + m2.group(3)).strip()
     return None
 
 
